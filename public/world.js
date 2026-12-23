@@ -8,24 +8,74 @@ export const FLOOR = { left: 40, right: 1360, top: 345, bottom: 775 };
 
 // x,y = posisi avatar saat duduk; exitX,exitY = titik di lantai untuk duduk/berdiri.
 export const SEATS = {
-  left: { x: 588, y: 560, exitX: 580, exitY: 615, dir: 'right' },
-  right: { x: 812, y: 560, exitX: 820, exitY: 615, dir: 'left' },
+  left: { kind: 'chair', x: 588, y: 560, exitX: 580, exitY: 615, dir: 'right' },
+  right: { kind: 'chair', x: 812, y: 560, exitX: 820, exitY: 615, dir: 'left' },
+  sofa1: { kind: 'sofa', x: 247, y: 468, exitX: 247, exitY: 500, dir: 'down' },
+  sofa2: { kind: 'sofa', x: 333, y: 468, exitX: 333, exitY: 500, dir: 'down' },
+  stool1: { kind: 'stool', x: 1150, y: 440, exitX: 1150, exitY: 474, dir: 'right' },
+  stool2: { kind: 'stool', x: 1260, y: 440, exitX: 1260, exitY: 474, dir: 'left' },
+  bean1: { kind: 'bean', x: 975, y: 628, exitX: 975, exitY: 668, dir: 'right' },
+  bean2: { kind: 'bean', x: 1085, y: 590, exitX: 1085, exitY: 632, dir: 'down' },
+  bean3: { kind: 'bean', x: 1195, y: 628, exitX: 1195, exitY: 668, dir: 'left' },
+  bean4: { kind: 'bean', x: 1170, y: 730, exitX: 1096, exitY: 728, dir: 'left' },
 };
 export const SIT_RANGE = 90;
 
+// Tempat kucing tidur. `kind` = jenis tempat duduk di dekatnya; kucing suka menyusul orang yang duduk.
+export const CAT_SPOTS = [
+  { x: 290, y: 655 }, // bantalnya sendiri
+  { x: 700, y: 650, kind: 'chair' },
+  { x: 290, y: 560, kind: 'sofa' },
+  { x: 1205, y: 540, kind: 'stool' },
+  { x: 1030, y: 705, kind: 'bean' },
+  { x: 540, y: 405 },
+];
+export const CAT_SPEED = 75; // px per detik
+
+export const PET_RANGE = 30;
+
+// Barang yang bisa dibawa, dan tempat berdiri untuk mengambil/menaruhnya. Gitar hanya ada satu.
+export const ITEMS = {
+  coffee: { label: 'kopi', x: 1325, y: 428, dir: 'up' },
+  book: { label: 'buku', x: 175, y: 362, dir: 'up' },
+  guitar: { label: 'gitar', x: 1251, y: 616, dir: 'right', single: true },
+};
+export const ITEM_RANGE = 40;
+export const ITEM_MS = 480; // lama barang berpindah antara tangan dan tempatnya
+export const SIP_MS = 1500; // lama satu seruputan kopi
+export const CHORDS = ['C', 'G', 'Am', 'F', 'Em'];
+
+export const MAX_PLAYERS = 10;
+
+// Semua orang masuk ke satu ruangan ini tanpa kode.
+// Isi '' untuk mengaktifkan lagi Room Code (kolom kode, Buat Kode, link per ruangan).
+export const SINGLE_ROOM = 'UTAMA';
+
+// Satu titik muncul per orang, supaya tidak bertumpuk saat baru masuk.
 export const SPAWNS = [
-  { x: 640, y: 720 },
-  { x: 760, y: 720 },
+  { x: 640, y: 700 }, { x: 760, y: 700 }, { x: 520, y: 700 }, { x: 880, y: 700 }, { x: 1000, y: 710 },
+  { x: 430, y: 560 }, { x: 940, y: 540 }, { x: 1050, y: 480 }, { x: 460, y: 430 }, { x: 930, y: 430 },
 ];
 
 // Area yang tidak bisa diinjak (dihitung dari titik kaki avatar).
 export const OBSTACLES = [
-  { x: 530, y: 490, w: 340, h: 98 }, // meja berdua + kursi
+  { x: 530, y: 490, w: 340, h: 98 }, // meja + kursi
   { x: 1050, y: 300, w: 350, h: 108 }, // konter kopi
   { x: 208, y: 622, w: 164, h: 62 }, // bantal kucing
   { x: 98, y: 425, w: 64, h: 32 }, // lampu lantai
-  { x: 1245, y: 700, w: 90, h: 50 }, // tanaman kanan
+  { x: 1296, y: 726, w: 104, h: 74 }, // tanaman kanan
   { x: 0, y: 720, w: 125, h: 80 }, // tanaman kiri
+  { x: 185, y: 420, w: 210, h: 58 }, // sofa
+  { x: 1120, y: 400, w: 60, h: 50 }, // bangku konter
+  { x: 1230, y: 400, w: 60, h: 50 },
+  { x: 930, y: 604, w: 90, h: 38 }, // bean bag
+  { x: 1040, y: 566, w: 90, h: 38 },
+  { x: 1150, y: 604, w: 90, h: 38 },
+  { x: 1125, y: 706, w: 90, h: 38 },
+  { x: 1064, y: 654, w: 42, h: 24 }, // lentera
+  { x: 1262, y: 588, w: 56, h: 26 }, // gitar
+  { x: 868, y: 330, w: 154, h: 36 }, // meja piringan hitam
+  { x: 412, y: 330, w: 92, h: 46 }, // papan gambar
 ];
 
 export const STATUSES = {
@@ -34,8 +84,22 @@ export const STATUSES = {
   rebahan: 'Rebahan',
 };
 
-export const EMOTES = ['wave', 'coffee', 'heart', 'nod', 'sleepy'];
+export const EMOTES = ['wave', 'coffee', 'heart', 'nod', 'sleepy', 'laugh', 'clap', 'shock', 'dance'];
 
+// Piringan hitam: tempat berdiri + judul lagu (nadanya di audio.js)
+export const PLAYER_SPOT = { x: 945, y: 378, dir: 'up' };
+export const TRACKS = ['Hujan di Kaca', 'Lampu Kota', 'Cangkir Terakhir'];
+
+// Papan gambar bersama
+export const PAINT = {
+  w: 1000, h: 600, maxPoints: 20000,
+  colors: ['#3a2630', '#c8453d', '#e0a03b', '#5f9a63', '#3f7fae', '#8d63ad', '#fff8ea'], // terakhir = penghapus
+  sizes: [5, 12, 28],
+};
+
+export const GENDERS = { l: 'Laki-laki', p: 'Perempuan' };
+
+// Tiap orang di ruangan memakai warna berbeda, jadi jumlahnya harus >= MAX_PLAYERS.
 export const COLORS = {
   '#c8553d': 'Bata',
   '#e0a03b': 'Madu',
@@ -45,11 +109,15 @@ export const COLORS = {
   '#9a6bb5': 'Lavender',
   '#d7819b': 'Mawar',
   '#d9d2c5': 'Gandum',
+  '#8fc7e8': 'Langit',
+  '#b9cc4a': 'Limau',
+  '#8a6248': 'Cokelat',
+  '#5c5f6e': 'Arang',
 };
 
 export const NOTE_COLORS = ['#f6d978', '#f2a9a0', '#a9d6b8', '#a8c8ec'];
 
-export const LIMITS = { name: 16, chat: 240, note: 120, notes: 20 };
+export const LIMITS = { name: 16, password: 64, chat: 240, note: 120, notes: 20, history: 20 };
 
 export const CODE_PATTERN = /^[A-Z0-9]{4,10}$/;
 
@@ -63,6 +131,14 @@ export function isBlocked(x, y) {
   if (x < FLOOR.left || x > FLOOR.right || y < FLOOR.top || y > FLOOR.bottom) return true;
   return OBSTACLES.some((o) => x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h);
 }
+
+/** Tempat berdiri untuk mengelus, per tempat tidur kucing; handX,handY = titik yang disentuh tangan. */
+export const PET_SPOTS = CAT_SPOTS.map(({ x, y }) => [
+  { x: x + 84, y: y + 21, dir: 'left', handX: x + 43, handY: y - 25 },
+  { x: x - 84, y: y + 21, dir: 'right', handX: x - 43, handY: y - 39 },
+  { x: x + 42, y: y - 39, dir: 'down', handX: x + 32, handY: y - 41 },
+  { x: x - 44, y: y - 39, dir: 'down', handX: x - 30, handY: y - 49 },
+].filter((s) => !isBlocked(s.x, s.y)));
 
 /* ---------- Pencarian jalur (BFS di grid + pelurusan garis) ---------- */
 

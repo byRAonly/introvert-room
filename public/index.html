@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#1a1220">
-  <meta name="description" content="Ruang virtual malam hujan untuk dua orang. Duduk berdua dulu, baru ngobrol.">
+  <meta name="description" content="Ruang virtual malam hujan untuk nongkrong pelan-pelan, sampai 10 orang.">
   <title>Introvert Room</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232a1d30'/%3E%3Cpath d='M11 6h10l5 11H6z' fill='%23ffc877'/%3E%3Cpath d='M16 17v8M11 26h10' stroke='%23fff3df' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
@@ -20,7 +20,7 @@
           <canvas id="preview" width="180" height="210" aria-hidden="true"></canvas>
           <div>
             <h1>Introvert Room</h1>
-            <p>Ruang malam hujan untuk dua orang. Duduk berdua dulu, baru ngobrol.</p>
+            <p>Ruang malam hujan untuk nongkrong pelan-pelan, sampai 10 orang.</p>
           </div>
         </header>
 
@@ -28,16 +28,28 @@
         <input id="name" maxlength="16" autocomplete="nickname" placeholder="Mis. Rara" required>
 
         <fieldset>
+          <legend>Gender</legend>
+          <div id="genders"></div>
+        </fieldset>
+
+        <fieldset>
           <legend>Warna hoodie</legend>
           <div id="colors"></div>
         </fieldset>
 
+        <div id="codeFields">
         <label for="code">Room Code</label>
         <div class="code-row">
           <input id="code" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="4-10 huruf/angka" required>
           <button type="button" id="makeCode" class="soft">Buat Kode</button>
         </div>
         <button type="button" id="copyLinkJoin" class="text-btn">Salin Link untuk teman</button>
+        </div>
+
+        <div id="passwordField" hidden>
+          <label for="password">Kata sandi</label>
+          <input id="password" type="password" maxlength="64" autocomplete="current-password" placeholder="Tanya temanmu">
+        </div>
 
         <p id="joinError" class="error" role="alert" hidden></p>
         <button id="joinBtn" class="primary">Masuk ruangan</button>
@@ -47,18 +59,21 @@
     <!-- Antarmuka di dalam ruangan -->
     <div id="hud" hidden>
       <div class="top">
-        <div class="top-left">
-          <button id="copyLink" class="pill" title="Salin link ruangan" aria-label="Salin link ruangan">
+        <button id="copyLink" class="pill" title="Salin link ruangan" aria-label="Salin link ruangan">
             <span id="roomCode"></span><i data-icon="link"></i>
-          </button>
+        </button>
+        <div class="top-info">
           <label class="pill status">
             <span class="sr">Status kehadiran</span>
+            <span id="headcount" title="Jumlah orang di ruangan"></span>
             <select id="status"></select>
           </label>
+          <button id="timerBtn" class="pill" title="Timer fokus bersama"><i data-icon="timer"></i><span id="timerText">Timer</span></button>
         </div>
         <div class="top-right">
           <button id="rainBtn" class="icon" data-icon="rain" title="Suara hujan" aria-label="Suara hujan" aria-pressed="false"></button>
-          <button id="musicBtn" class="icon" data-icon="music" title="Musik lo-fi" aria-label="Musik lo-fi" aria-pressed="false"></button>
+          <button id="musicBtn" class="icon" data-icon="music" title="Dengar musik ruangan" aria-label="Dengar musik ruangan" aria-pressed="true"></button>
+          <button id="soundBtn" class="icon" data-icon="sound" title="Efek suara (gitar, kucing, bel)" aria-label="Efek suara" aria-pressed="true"></button>
           <button id="dimBtn" class="icon" data-icon="lamp" title="Lampu ruangan"></button>
           <button id="notesBtn" class="icon" data-icon="note" title="Papan catatan" aria-label="Papan catatan"></button>
           <button id="leaveBtn" class="icon" data-icon="exit" title="Keluar ruangan" aria-label="Keluar ruangan"></button>
@@ -74,14 +89,21 @@
       </section>
 
       <div class="dock" id="dock">
+        <div class="held" id="held" hidden>
+          <button id="dropBtn" class="pill"></button>
+          <button id="sipBtn" class="seat" hidden>Seruput kopi</button>
+          <div id="chords" role="group" aria-label="Petik gitar" hidden></div>
+        </div>
         <div class="actions">
           <button id="seatBtn" class="seat">Duduk</button>
-          <div id="emotes" role="group" aria-label="Emote"></div>
+          <button id="gameBtn" class="pill" hidden>Tic-tac-toe</button>
+          <button id="emoteBtn" class="icon" data-icon="smile" title="Emote" aria-label="Emote" aria-expanded="false" aria-controls="emotes"></button>
+          <div id="emotes" role="group" aria-label="Pilih emote" hidden></div>
         </div>
         <form id="chatForm" autocomplete="off">
           <button type="button" id="logBtn" class="icon" data-icon="chat" aria-label="Buka log chat" aria-expanded="false"></button>
-          <input id="chatInput" maxlength="240" enterkeyhint="send" aria-label="Pesan" disabled>
-          <button id="sendBtn" class="icon send" data-icon="send" aria-label="Kirim pesan" disabled></button>
+          <input id="chatInput" maxlength="240" enterkeyhint="send" aria-label="Pesan">
+          <button id="sendBtn" class="icon send" data-icon="send" aria-label="Kirim pesan"></button>
         </form>
       </div>
     </div>
@@ -105,6 +127,41 @@
       </div>
       <p class="hint">Papan memuat 20 catatan. Setelah penuh, yang paling lama dilepas.</p>
     </form>
+  </dialog>
+
+  <dialog id="timerDialog" aria-labelledby="timerTitle">
+    <header>
+      <h2 id="timerTitle">Timer fokus bersama</h2>
+      <button id="closeTimer" class="icon plain" data-icon="close" aria-label="Tutup timer"></button>
+    </header>
+    <p id="timerBig" aria-live="off"></p>
+    <p id="timerInfo"></p>
+    <button id="timerToggle" class="primary"></button>
+  </dialog>
+
+  <dialog id="gameDialog" aria-labelledby="gameTitle">
+    <header>
+      <h2 id="gameTitle">Tic-tac-toe</h2>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup permainan"></button>
+    </header>
+    <p id="gameScore"></p>
+    <div id="gameBoard"></div>
+    <p id="gameStatus" role="status"></p>
+    <button id="gameAgain" class="primary" hidden>Main lagi</button>
+  </dialog>
+
+  <dialog id="paintDialog" aria-labelledby="paintTitle">
+    <header>
+      <h2 id="paintTitle">Papan gambar bersama</h2>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup papan gambar"></button>
+    </header>
+    <canvas id="paint" aria-label="Kertas gambar. Seret untuk menggambar."></canvas>
+    <div class="paint-tools">
+      <div id="paintColors" role="group" aria-label="Warna"></div>
+      <div id="paintSizes" role="group" aria-label="Ukuran kuas"></div>
+      <button id="paintUndo" class="icon" data-icon="undo" title="Batalkan goresanku" aria-label="Batalkan goresanku"></button>
+      <button id="paintClear" class="soft">Bersihkan</button>
+    </div>
   </dialog>
 
   <script src="/socket.io/socket.io.js"></script>

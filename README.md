@@ -1,17 +1,18 @@
-# Introvert Room (Edisi Berdua)
+# Introvert Room
 
-Ruang virtual 2D malam hujan untuk maksimal 2 orang per Room Code. Chat hanya terbuka saat keduanya duduk di Meja Berdua.
+Ruang virtual 2D malam hujan untuk maksimal 10 orang. Saat ini semua orang masuk ke satu ruangan tanpa kode; kosongkan `SINGLE_ROOM` di `public/world.js` untuk memakai Room Code lagi. Batasnya bisa diubah lewat `MAX_PLAYERS` di `public/world.js` (tambahkan juga titik di `SPAWNS`).
 
 ## Jalankan di komputer sendiri
 
-Butuh Node.js 20 atau lebih baru.
+Butuh Node.js 20.12 atau lebih baru.
 
 ```bash
 npm install
+cp .env.example .env   # lalu isi ROOM_PASSWORD
 npm start        # http://localhost:3000
 ```
 
-Port bisa diganti lewat environment variable `PORT`.
+`ROOM_PASSWORD` adalah satu kata sandi bersama untuk semua orang. Kalau kosong, siapa pun bisa masuk. Port bisa diganti lewat `PORT`. Setiap perubahan `.env` butuh restart server.
 
 ## Kontrol
 
@@ -20,8 +21,19 @@ Port bisa diganti lewat environment variable `PORT`.
 | Jalan | WASD / panah / klik lantai | Tap lantai |
 | Duduk | Klik kursi, tombol Duduk, atau `E` | Tap kursi atau tombol Duduk |
 | Berdiri | Jalan, tombol Berdiri, atau `E` | Tap lantai atau tombol Berdiri |
-| Mulai mengetik | `Enter` | Tap kolom pesan |
+| Mulai / selesai mengetik | `Enter` / `Esc` | Tap kolom pesan / tap ruangan |
 | Elus kucing / buka papan catatan | Klik | Tap |
+| Ambil kopi, buku, atau gitar | Klik mesin kopi, rak buku, atau gitar | Tap |
+| Menyeruput kopi / memetik gitar | Tombol di atas kolom chat saat membawanya | Sama |
+| Mengembalikan barang | Tombol Taruh, atau klik tempat asalnya | Sama |
+| Putar musik untuk semua | Klik piringan hitam di bawah jendela; klik lagi = lagu berikutnya, lalu mati | Sama |
+| Papan gambar bersama | Klik papan gambar di kiri jendela | Sama |
+| Tic-tac-toe | Duduk berdua di meja tengah, lalu tombol Tic-tac-toe | Sama |
+| Timer fokus bersama | Klik jam dinding atau tombol Timer | Sama |
+
+Klik kucing: avatar berjalan mendekat, lalu mengelusnya. Elus 5 kali beruntun (boleh bergantian) supaya ia berguling. Efek suara (dengkur, gitar, bel timer) bisa dimatikan lewat tombol speaker.
+
+Timer fokus berjalan 25 menit fokus dan 5 menit istirahat, bergantian. Durasinya bisa diubah lewat `FOCUS_MINUTES` dan `BREAK_MINUTES`.
 
 ## Struktur
 
@@ -31,6 +43,7 @@ public/world.js        Posisi kursi, rintangan, batas teks (dipakai server & kli
 public/scene.js        Semua gambar Canvas
 public/app.js          Input, sinkronisasi, UI
 public/audio.js        Hujan & lo-fi sintetis
+public/weather.js      Jam & cuaca di luar jendela
 public/icons.js        Ikon tombol & emote
 deploy/nginx.conf      Contoh reverse proxy
 ```
@@ -44,9 +57,12 @@ curl -fsSL https://get.docker.com | sudo sh
 sudo apt install -y nginx
 ```
 
-Salin folder proyek ini ke VPS, masuk ke foldernya, lalu jalankan:
+Ambil kode dari GitHub, lalu jalankan:
 
 ```bash
+git clone https://github.com/byRAonly/introvert-room.git
+cd introvert-room
+cp .env.example .env && nano .env       # isi ROOM_PASSWORD
 sudo docker compose up -d --build
 curl http://127.0.0.1:3000/healthz      # {"ok":true,"rooms":0}
 ```
@@ -76,11 +92,15 @@ proxy_set_header Upgrade $http_upgrade;
 proxy_set_header Connection $connection_upgrade;
 ```
 
-Memperbarui aplikasi: salin kode baru, lalu `sudo docker compose up -d --build`. Melihat log: `sudo docker compose logs -f`.
+Memperbarui aplikasi: `git pull`, lalu `sudo docker compose up -d --build`. Melihat log: `sudo docker compose logs -f`.
 
 ## Perlu diketahui
 
-- Room dan catatan tempel hanya ada di memory: hilang saat kedua orang keluar atau server restart.
-- Isi chat tidak disimpan di server. Log chat hanya ada di browser masing-masing dan hilang saat halaman di-refresh.
+- Catatan tempel dan gambar disimpan di `data/rooms.json` (di Docker: volume `room-data`), jadi tetap ada setelah restart. Ruangan yang 60 hari tidak dipakai dibersihkan.
+- 20 pesan chat terakhir disimpan di memory server untuk orang yang baru masuk, tidak pernah ditulis ke disk, dan hilang saat ruangan kosong.
+- Pemandangan jendela mengikuti jam perangkat, dan hujannya kadang reda. Untuk mencoba suasana lain, buka alamat dengan `?jam=17:45` atau `?hujan=0`.
+- Kucing pindah tempat rata-rata tiap 90 detik (`CAT_SECONDS`).
 - Jalankan satu instance saja. Beberapa instance butuh penyimpanan bersama (mis. Redis).
-- Room Code adalah satu-satunya kunci masuk, jadi pakai "Buat Kode" daripada kode yang mudah ditebak.
+- Dalam mode satu ruangan, siapa pun yang tahu alamat web dan kata sandinya bisa masuk. Salah kata sandi 10 kali memblokir IP itu selama 5 menit.
+- Warna hoodie tidak boleh sama dalam satu ruangan, jadi jumlah `COLORS` harus minimal `MAX_PLAYERS`.
+- Dalam mode Room Code, pakai "Buat Kode" daripada kode yang mudah ditebak.

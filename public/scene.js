@@ -1,5 +1,5 @@
 // Semua gambar ruangan: murni Canvas 2D, tanpa aset eksternal.
-import { W, H, SEATS, STATUSES } from './world.js';
+import { CAT_SPOTS, PAINT, W, H, ITEM_MS, SEATS, SIP_MS, STATUSES } from './world.js';
 import { ICONS } from './icons.js';
 
 const TAU = Math.PI * 2;
@@ -9,17 +9,36 @@ const FONT = 'ui-rounded, "Segoe UI", system-ui, -apple-system, Roboto, sans-ser
 
 const WINDOW = { x: 370, y: 40, w: 660, h: 200 };
 const BOARD = { x: 1085, y: 46, w: 190, h: 136 };
-const CAT = { x: 290, y: 655 };
+const HOME = CAT_SPOTS[0];
+const VINYL = { x: 945, y: 358 };
+const EASEL = { x: 458, y: 370 };
 const TABLE = { x: 700, y: 566, top: 518 };
 const FLOOR_LAMP = { x: 130, y: 442 };
 
-/** Area yang bisa diklik (koordinat dunia). */
+const CLOCK = { x: 311, y: 132, r: 25 };
+const LANTERN = { x: 1085, y: 670 };
+const GUITAR = { x: 1290, y: 608 };
+const BEAN_COLORS = { bean1: '#b5654a', bean2: '#4f7f7c', bean3: '#c9973f', bean4: '#7d6a9c' };
+
+// Ukuran area klik per jenis tempat duduk: [setengah lebar, ke atas, ke bawah]
+const SEAT_AREA = { chair: [45, 105, 30], sofa: [44, 88, 14], stool: [30, 44, 12], bean: [46, 58, 16] };
+const SEAT_LABEL = { chair: 'Duduk di meja', sofa: 'Duduk di sofa', stool: 'Duduk di konter', bean: 'Rebahan di bean bag' };
+
+/** Area yang bisa diklik (koordinat dunia); yang lebih atas didahulukan. */
 export const HOTSPOTS = [
-  { type: 'cat', x: 215, y: 595, w: 150, h: 95 },
-  { type: 'board', x: BOARD.x - 8, y: BOARD.y - 8, w: BOARD.w + 16, h: BOARD.h + 16 },
-  { type: 'seat', seat: 'left', x: 535, y: 455, w: 90, h: 135 },
-  { type: 'seat', seat: 'right', x: 775, y: 455, w: 90, h: 135 },
-  { type: 'table', x: 625, y: 440, w: 150, h: 145 },
+  { type: 'cat', label: 'Elus kucing', x: 0, y: 0, w: 150, h: 95 }, // posisinya mengikuti kucing
+  { type: 'vinyl', label: 'Putar / ganti lagu', x: VINYL.x - 72, y: VINYL.y - 86, w: 144, h: 92 },
+  { type: 'easel', label: 'Papan gambar bersama', x: EASEL.x - 50, y: EASEL.y - 122, w: 100, h: 126 },
+  { type: 'board', label: 'Papan catatan', x: BOARD.x - 8, y: BOARD.y - 8, w: BOARD.w + 16, h: BOARD.h + 16 },
+  { type: 'clock', label: 'Timer fokus bersama', x: CLOCK.x - 30, y: CLOCK.y - 30, w: 60, h: 60 },
+  { type: 'item', item: 'guitar', label: 'Main gitar', x: GUITAR.x - 32, y: GUITAR.y - 105, w: 64, h: 115 },
+  { type: 'item', item: 'coffee', label: 'Buat kopi', x: 1082, y: 198, w: 296, h: 102 },
+  { type: 'item', item: 'book', label: 'Ambil buku', x: 60, y: 66, w: 215, h: 268 },
+  ...Object.entries(SEATS).map(([seat, s]) => {
+    const [half, up, down] = SEAT_AREA[s.kind];
+    return { type: 'seat', seat, label: SEAT_LABEL[s.kind], x: s.x - half, y: s.y - up, w: half * 2, h: up + down };
+  }),
+  { type: 'table', label: 'Duduk di meja', x: 625, y: 440, w: 150, h: 145 },
 ];
 
 export const hotspotAt = (x, y) =>
@@ -86,23 +105,24 @@ function drawIcon(c, name, x, y, size, color) {
 
 /* ---------- Lapisan statis (dirender sekali per ukuran layar) ---------- */
 
-function drawCity(c) {
+const SKIES = {
+  night: { sky: ['#141a38', '#2c3160', '#5a4770'], far: '#2b2f58', near: '#1c2044', lit: 1 },
+  dawn: { sky: ['#4a5a8c', '#c98f98', '#f3c08e'], far: '#7d7396', near: '#4c4a70', lit: 0.45 },
+  day: { sky: ['#7ea6c8', '#a9c6d8', '#d5e0e0'], far: '#8ea5b8', near: '#64809a', lit: 0 },
+  dusk: { sky: ['#3d3a72', '#b0607c', '#f09a63'], far: '#5d4776', near: '#33284f', lit: 0.75 },
+};
+
+function drawCity(c, { sky, far, near, lit }) {
   const { x, y, w, h } = WINDOW;
-  c.save();
-  c.beginPath();
-  c.rect(x, y, w, h);
-  c.clip();
-  const sky = c.createLinearGradient(0, y, 0, y + h);
-  sky.addColorStop(0, '#141a38');
-  sky.addColorStop(0.6, '#2c3160');
-  sky.addColorStop(1, '#5a4770');
-  c.fillStyle = sky;
+  const gradient = c.createLinearGradient(0, y, 0, y + h);
+  sky.forEach((color, i) => gradient.addColorStop([0, 0.6, 1][i], color));
+  c.fillStyle = gradient;
   c.fillRect(x, y, w, h);
 
   const rand = rng(77);
   const layers = [
-    { color: '#2b2f58', min: 60, max: 135, lit: 0.12, light: 'rgba(255,214,150,.45)' },
-    { color: '#1c2044', min: 35, max: 105, lit: 0.26, light: 'rgba(255,203,128,.85)' },
+    { color: far, min: 60, max: 135, lit: 0.12, light: 'rgba(255,214,150,.45)' },
+    { color: near, min: 35, max: 105, lit: 0.26, light: 'rgba(255,203,128,.85)' },
   ];
   for (const layer of layers) {
     let bx = x - 10;
@@ -116,8 +136,11 @@ function drawCity(c) {
       for (let wy = top + 8; wy < y + h - 6; wy += 11) {
         for (let wx = bx + 6; wx < bx + bw - 7; wx += 10) {
           if (rand() > layer.lit) continue;
-          c.fillStyle = rand() > 0.85 ? 'rgba(150,200,255,.7)' : layer.light;
+          const cool = rand() > 0.85;
+          c.fillStyle = lit === 0 ? 'rgba(235,245,250,.4)' : cool ? 'rgba(150,200,255,.7)' : layer.light;
+          c.globalAlpha = lit || 1;
           c.fillRect(wx, wy, 4, 5);
+          c.globalAlpha = 1;
         }
       }
       bx += bw + 2 + rand() * 9;
@@ -126,9 +149,8 @@ function drawCity(c) {
   // Bokeh lampu jalan yang kabur di balik kaca basah
   for (let i = 0; i < 24; i++) {
     const rgb = ['255,176,92', '255,120,110', '140,190,255'][Math.floor(rand() * 3)];
-    oval(c, x + rand() * w, y + h - 6 - rand() * 44, 4 + rand() * 9, 4 + rand() * 9, `rgba(${rgb},${0.1 + rand() * 0.2})`);
+    oval(c, x + rand() * w, y + h - 6 - rand() * 44, 4 + rand() * 9, 4 + rand() * 9, `rgba(${rgb},${(0.1 + rand() * 0.2) * lit})`);
   }
-  c.restore();
 }
 
 function drawShelf(c) {
@@ -198,6 +220,21 @@ function drawCounter(c) {
   for (let i = 0; i < 3; i++) box(c, 1194, 271 - i * 11, 26, 11, 3, i % 2 ? '#d7819b' : '#f0e4d0');
 }
 
+function drawSill(c) {
+  const { x, y, w, h } = WINDOW;
+  // Pot & buku di ambang jendela
+  box(c, x + 24, y + h - 10, 26, 20, 4, '#c17a52');
+  for (const a of [-0.9, -0.3, 0.3, 0.9]) {
+    c.save();
+    c.translate(x + 37, y + h - 10);
+    c.rotate(a);
+    oval(c, 0, -13, 5, 14, '#5f8f63');
+    c.restore();
+  }
+  box(c, x + w - 84, y + h, 56, 9, 2, '#3f6f7c');
+  box(c, x + w - 78, y + h - 8, 46, 8, 2, '#c9b79a');
+}
+
 function drawStatic(c) {
   // Dinding
   const wall = c.createLinearGradient(0, 0, 0, 330);
@@ -240,25 +277,18 @@ function drawStatic(c) {
     oval(c, 700 + Math.cos(a) * 265, 574 + Math.sin(a) * 113, 7, 4.5, i % 2 ? '#d3a873' : '#4f7f7c');
   }
 
+  // Karpet kecil pojok bean bag
+  oval(c, 1085, 676, 196, 92, 'rgba(20,8,14,.28)');
+  oval(c, 1085, 671, 192, 89, '#3f5a66');
+  oval(c, 1085, 671, 178, 80, '#c9b48a');
+  oval(c, 1085, 671, 171, 76, '#4a6874');
+
   drawShelf(c);
 
   // Kusen jendela + pemandangan
   const { x, y, w, h } = WINDOW;
   box(c, x - 16, y - 14, w + 32, h + 30, 6, '#54342a');
-  drawCity(c);
   box(c, x - 26, y + h + 8, w + 52, 16, 4, '#7a4e38');
-  // Pot & buku di ambang jendela
-  box(c, x + 24, y + h - 10, 26, 20, 4, '#c17a52');
-  for (const a of [-0.9, -0.3, 0.3, 0.9]) {
-    c.save();
-    c.translate(x + 37, y + h - 10);
-    c.rotate(a);
-    oval(c, 0, -13, 5, 14, '#5f8f63');
-    c.restore();
-  }
-  box(c, x + w - 84, y + h, 56, 9, 2, '#3f6f7c');
-  box(c, x + w - 78, y + h - 8, 46, 8, 2, '#c9b79a');
-
   // Papan gabus (kertasnya digambar dinamis)
   box(c, BOARD.x - 9, BOARD.y - 5, BOARD.w + 18, BOARD.h + 18, 6, 'rgba(0,0,0,.25)');
   box(c, BOARD.x - 9, BOARD.y - 9, BOARD.w + 18, BOARD.h + 18, 6, '#6d4630');
@@ -325,62 +355,390 @@ function drawFloorLamp(c, level) {
   c.fill();
 }
 
-function drawCat(c, t, awake) {
-  const { x, y } = CAT;
+const FUR = { main: '#d9914f', face: '#e5a261', dark: '#b9713a', tail: '#c98144', cream: '#f7e0c0', line: '#5a3324' };
+const ROLL_MS = 3800;
+const HOP_MS = 360;
+
+function strokePath(c, color, width, draw) {
+  c.strokeStyle = color;
+  c.lineWidth = width;
+  c.lineCap = 'round';
+  c.beginPath();
+  draw();
+  c.stroke();
+}
+
+/** Kepala kucing di titik (0,0). happy: 0 = tidur, 1 = senang. */
+function drawCatHead(c, t, happy) {
+  const twitch = Math.sin(t * 13) * 2.5 * happy;
+  for (const s of [-1, 1]) {
+    for (const [k, fill] of [[1, FUR.main], [0.55, '#eab3a0']]) {
+      c.beginPath();
+      c.moveTo(s * (10 + 7 * k), -6 - (1 - k) * 6);
+      c.lineTo(s * 15 + twitch * s * k, -13 - 14 * k);
+      c.lineTo(s * (10 - 7 * k), -13 - (1 - k) * 2);
+      c.closePath();
+      c.fillStyle = fill;
+      c.fill();
+    }
+  }
+  oval(c, 0, 0, 20, 16, FUR.face);
+  for (const x of [-5, 0, 5]) strokePath(c, FUR.dark, 2.4, () => { c.moveTo(x, -14); c.lineTo(x * 0.8, -9); });
+  oval(c, 0, 6, 9, 6, FUR.cream);
+  oval(c, 0, 2.5, 2.4, 1.8, '#a5524a');
+  for (const s of [-1, 1]) {
+    if (happy > 0.05) oval(c, s * 13, 5.5, 4, 2.4, `rgba(235,95,95,${happy * 0.5})`);
+    const open = happy > 0.45; // tidur: merem ke bawah, senang: mata melengkung ke atas
+    strokePath(c, FUR.line, 1.9, () => c.arc(s * 9, open ? 1 : -3, 4, open ? Math.PI : 0, open ? TAU : Math.PI));
+    strokePath(c, 'rgba(255,245,230,.6)', 1, () => {
+      c.moveTo(s * 11, 6);
+      c.lineTo(s * 25, 4);
+      c.moveTo(s * 11, 8);
+      c.lineTo(s * 24, 10);
+    });
+  }
+  strokePath(c, FUR.line, 1.5, () => {
+    c.moveTo(-4, 6);
+    c.quadraticCurveTo(-2, 9, 0, 6);
+    c.quadraticCurveTo(2, 9, 4, 6);
+  });
+}
+
+function drawCatCurled(c, t, lift, press) {
   const breathe = Math.sin(t * 1.7) * 1.4;
+  // Badan menggepeng saat ditekan tangan
+  const ry = 23 + breathe - press * 3;
+  const rx = 40 + press * 3;
+  // Ekor: melingkar saat tidur, tegak berayun saat senang
+  const sway = Math.sin(t * 3.4) * 9 * lift;
+  const mix = (a, b) => a + (b - a) * lift;
+  const tail = () => strokePath(c, FUR.tail, 11, () => {
+    c.moveTo(38, -12);
+    c.bezierCurveTo(mix(32, 60), mix(-2, -18), mix(18, 50 + sway), mix(8, -44), mix(-8 + Math.sin(t * 0.9) * 4, 60 + sway * 1.6), mix(-1, -62));
+  });
+  if (lift > 0.5) tail();
+  oval(c, 6, 2 - ry, rx, ry, FUR.main);
+  for (let i = 0; i < 3; i++) {
+    strokePath(c, FUR.dark, 4, () => {
+      c.moveTo(6 + i * 12, -41 - breathe + i * 3 + press * 5);
+      c.lineTo(9 + i * 12, -30 + i * 2 + press * 3);
+    });
+  }
+  if (lift <= 0.5) tail();
+  // Kaki depan muncul dan memijat bantal bergantian
+  for (const s of [-1, 1]) {
+    oval(c, -27 + s * 9, -2 - Math.max(0, Math.sin(t * 7) * s) * 5 * lift, 7 * lift, 5 * lift, FUR.cream);
+  }
+  c.save();
+  c.translate(-27 + press * 3, -19 - lift * 13 + press * 3);
+  c.rotate(Math.sin(t * 3) * 0.09 * lift + press * 0.12);
+  drawCatHead(c, t, lift);
+  c.restore();
+}
+
+function drawCatRolled(c, t) {
+  const wiggle = Math.sin(t * 8);
+  c.rotate(wiggle * 0.035);
+  strokePath(c, FUR.tail, 11, () => {
+    c.moveTo(38, -14);
+    c.quadraticCurveTo(62, -8, 66, -24 + wiggle * 8);
+  });
+  oval(c, 8, -20, 42, 21, FUR.main);
+  oval(c, 8, -25, 30, 14, FUR.cream);
+  [-16, 0, 20, 34].forEach((x, i) => {
+    const kick = Math.sin(t * 8 + i * 1.7) * 5;
+    strokePath(c, FUR.main, 10, () => {
+      c.moveTo(x, -32);
+      c.lineTo(x + kick * 0.6, -48 + kick);
+    });
+    oval(c, x + kick * 0.6, -50 + kick, 6, 5.4, FUR.cream);
+    oval(c, x + kick * 0.6, -51 + kick, 2.6, 2.2, '#e79a94');
+  });
+  c.save();
+  c.translate(-36, -19);
+  c.rotate(-0.75 + wiggle * 0.07);
+  drawCatHead(c, t, 1);
+  c.restore();
+}
+
+function drawCushion(c) {
+  const { x, y } = HOME;
   oval(c, x, y + 10, 74, 25, 'rgba(0,0,0,.3)');
   oval(c, x, y + 3, 70, 25, '#46686e');
   oval(c, x, y - 4, 62, 20, '#5d868a');
-  // Badan meringkuk
-  oval(c, x + 6, y - 21 - breathe / 2, 40, 23 + breathe, '#d9914f');
-  c.strokeStyle = '#b9713a';
-  c.lineWidth = 4;
-  c.lineCap = 'round';
-  for (let i = 0; i < 3; i++) {
-    c.beginPath();
-    c.moveTo(x + 6 + i * 12, y - 41 - breathe + i * 3);
-    c.lineTo(x + 9 + i * 12, y - 30 + i * 2);
-    c.stroke();
+}
+
+/** Kucing berjalan menghadap kiri; dibalik lewat scale untuk ke kanan. */
+function drawCatWalking(c, t) {
+  const step = t * 11;
+  strokePath(c, FUR.tail, 8, () => {
+    c.moveTo(27, -27);
+    c.quadraticCurveTo(44, -34, 40 + Math.sin(t * 4) * 5, -58);
+  });
+  [[-19, 0], [-11, Math.PI], [15, Math.PI], [23, 0]].forEach(([x, phase], i) => {
+    const swing = Math.sin(step + phase) * 6;
+    strokePath(c, i % 2 ? FUR.dark : FUR.main, 7, () => { c.moveTo(x, -16); c.lineTo(x + swing, -3 - Math.max(0, Math.cos(step + phase)) * 4); });
+  });
+  const bob = Math.sin(step * 2) * 1.2;
+  oval(c, 3, -25 + bob, 31, 13, FUR.main);
+  for (const x of [-4, 7, 18]) strokePath(c, FUR.dark, 3.5, () => { c.moveTo(x, -37 + bob); c.lineTo(x + 2, -29 + bob); });
+  c.save();
+  c.translate(-29, -37 + bob);
+  c.scale(0.86, 0.86);
+  drawCatHead(c, t, 1);
+  c.restore();
+}
+
+/** `cat` = { x, y, moving, dir, edge, lift, press, rollAt } */
+function drawCat(c, t, now, cat) {
+  const { x, y } = cat;
+  const home = !cat.moving && x === HOME.x && y === HOME.y;
+  if (!home) oval(c, x, y + 1, cat.moving ? 34 : 48, cat.moving ? 8 : 12, 'rgba(0,0,0,.28)');
+  if (cat.moving) {
+    c.save();
+    c.translate(x, y);
+    const rise = 0.7 + 0.3 * cat.edge; // bangkit & merebah pelan
+    c.scale(cat.dir < 0 ? 1 : -1, rise);
+    drawCatWalking(c, t);
+    c.restore();
+    return;
   }
-  // Ekor
-  c.strokeStyle = '#c98144';
-  c.lineWidth = 11;
-  c.beginPath();
-  c.moveTo(x + 40, y - 12);
-  c.quadraticCurveTo(x + 24, y + 8, x - 8 + Math.sin(t * 0.9) * 4, y - 1);
-  c.stroke();
-  // Kepala
-  const hx = x - 27, hy = y - 19;
-  for (const s of [-1, 1]) {
-    c.beginPath();
-    c.moveTo(hx + s * 17, hy - 6);
-    c.lineTo(hx + s * 15, hy - 27);
-    c.lineTo(hx + s * 3, hy - 14);
-    c.closePath();
-    c.fillStyle = '#d9914f';
-    c.fill();
-  }
-  oval(c, hx, hy, 20, 16, '#e5a261');
-  oval(c, hx, hy + 6, 9, 6, '#f7e0c0');
-  oval(c, hx, hy + 2.5, 2.4, 1.8, '#a5524a');
-  c.strokeStyle = '#5a3324';
-  c.lineWidth = 1.9;
-  for (const s of [-1, 1]) {
-    c.beginPath();
-    // Merem saat tidur, melengkung senang saat dielus
-    c.arc(hx + s * 9, awake ? hy + 1 : hy - 3, 4, awake ? Math.PI : 0, awake ? TAU : Math.PI);
-    c.stroke();
-  }
-  if (!awake) {
+
+  // Berguling: lompat kecil di awal & akhir menyamarkan pergantian pose
+  const age = now - cat.rollAt;
+  const hopAge = age < HOP_MS ? age : age - (ROLL_MS - HOP_MS);
+  const hop = hopAge > 0 && hopAge < HOP_MS ? Math.sin((hopAge / HOP_MS) * Math.PI) : 0;
+  const rolled = age > HOP_MS / 2 && age < ROLL_MS - HOP_MS / 2;
+
+  c.save();
+  c.translate(x + Math.sin(t * 75) * 0.6 * cat.lift, y - hop * 20); // getaran dengkur
+  c.scale(1 - hop * 0.08, 1 + hop * 0.1);
+  if (rolled) drawCatRolled(c, t);
+  else drawCatCurled(c, t, cat.lift, cat.press);
+  c.restore();
+
+  if (cat.lift < 0.15) {
     c.fillStyle = 'rgba(255,240,220,.7)';
     for (let i = 0; i < 2; i++) {
       const p = (t * 0.35 + i * 0.5) % 1;
       c.globalAlpha = Math.sin(p * Math.PI) * 0.8;
       c.font = `700 ${11 + p * 7}px ${FONT}`;
-      c.fillText('z', hx - 14 - p * 13, hy - 24 - p * 32);
+      c.fillText('z', x - 41 - p * 13, y - 43 - p * 32);
     }
     c.globalAlpha = 1;
   }
+}
+
+/** Meja kecil dengan piringan hitam; lengannya turun saat ada lagu. */
+function drawVinyl(c, t, playing) {
+  const { x, y } = VINYL;
+  oval(c, x, y + 4, 82, 10, 'rgba(0,0,0,.3)');
+  for (const s of [-1, 1]) box(c, x + s * 60 - 4, y - 10, 8, 14, 2, '#3a2420');
+  box(c, x - 72, y - 46, 144, 40, 5, '#6b4230');
+  for (const s of [-1, 1]) {
+    box(c, x + s * 35 - 31, y - 41, 62, 30, 3, '#7d5039');
+    oval(c, x + s * 9, y - 26, 2.4, 2.4, '#d3a873');
+  }
+  box(c, x - 76, y - 53, 152, 10, 4, '#91603f');
+  // Pemutar
+  box(c, x - 44, y - 66, 74, 17, 4, '#c8553d');
+  oval(c, x - 12, y - 66, 29, 10, '#1d1822');
+  oval(c, x - 12, y - 66, 21, 7, '#2b2431');
+  oval(c, x - 12, y - 66, 9, 3.4, '#e0a03b');
+  if (playing) {
+    const a = t * 3.5;
+    strokePath(c, 'rgba(255,240,220,.45)', 1.5, () => { c.ellipse(x - 12, y - 66, 25, 8.4, 0, a, a + 0.7); });
+    strokePath(c, 'rgba(255,240,220,.45)', 1.5, () => { c.ellipse(x - 12, y - 66, 16, 5.4, 0, a + 3, a + 3.7); });
+  }
+  strokePath(c, '#d8d2c8', 2.4, () => { c.moveTo(x + 24, y - 72); c.lineTo(x + (playing ? 2 : 22), y - (playing ? 68 : 58)); });
+  oval(c, x + 24, y - 72, 3.4, 3.4, '#f4eadb');
+  // Sampul piringan
+  box(c, x + 42, y - 80, 24, 28, 2, '#3f8f95');
+  oval(c, x + 54, y - 66, 7, 7, '#f0c27a');
+}
+
+function drawEasel(c, paint) {
+  const { x, y } = EASEL;
+  oval(c, x, y, 42, 8, 'rgba(0,0,0,.28)');
+  strokePath(c, '#7a4d36', 5, () => {
+    c.moveTo(x - 30, y); c.lineTo(x - 8, y - 118);
+    c.moveTo(x + 30, y); c.lineTo(x + 8, y - 118);
+  });
+  box(c, x - 48, y - 100, 96, 61, 3, '#91603f');
+  box(c, x - 44, y - 96, 88, 53, 1, '#fff8ea');
+  c.drawImage(paint, 0, 0, PAINT.w, PAINT.h, x - 44, y - 96, 88, 52.8);
+  box(c, x - 50, y - 40, 100, 7, 2, '#7a4d36');
+}
+
+/** Lengan avatar yang menjangkau kucing; digambar di atas kucing. */
+function drawPetArm(c, p, t) {
+  const { handX, handY, dir } = p.pet.spot;
+  const s = dir === 'left' ? -1 : dir === 'right' ? 1 : Math.sign(handX - p.x);
+  const sx = p.x + s * 13;
+  const sy = p.y - 36;
+  const hx = handX + Math.sin(t * 7) * 7;
+  const hy = handY + Math.cos(t * 7) * 1.5;
+  // Lengan baju berhenti sedikit sebelum telapak
+  strokePath(c, shade(p.color, -0.22), 10, () => {
+    c.moveTo(sx, sy);
+    c.quadraticCurveTo((sx + hx) / 2 + s * 3, sy + 1, sx + (hx - sx) * 0.86, sy + (hy - sy) * 0.8);
+  });
+  oval(c, hx, hy, 6, 5, '#efc6a2');
+}
+
+function drawSofa(c) {
+  const x = 290;
+  oval(c, x, 478, 112, 13, 'rgba(0,0,0,.3)');
+  for (const s of [-1, 1]) box(c, x + s * 88 - 5, 466, 10, 13, 3, '#3a2420');
+  box(c, x - 98, 384, 196, 78, 18, '#5f4a78');
+  for (const s of [-1, 1]) box(c, x + s * 45 - 42, 392, 84, 50, 13, '#6f588a');
+  box(c, x - 92, 436, 184, 34, 9, '#54406b');
+  for (const s of [-1, 1]) box(c, x + s * 44 - 43, 432, 86, 22, 10, '#8069a0');
+  for (const s of [-1, 1]) box(c, x + s * 97 - 13, 414, 26, 58, 12, '#66507f');
+  // Bantal kecil
+  c.save();
+  c.translate(x, 428);
+  c.rotate(0.12);
+  box(c, -15, -15, 30, 28, 8, '#e0a95a');
+  c.restore();
+}
+
+function drawBean(c, seat, color, taken) {
+  const { x, y, dir } = seat;
+  const lean = dir === 'left' ? 1 : dir === 'right' ? -1 : 0;
+  const top = taken ? 40 : 50; // penyok saat diduduki
+  oval(c, x, y + 6, 52, 14, 'rgba(0,0,0,.32)');
+  c.beginPath();
+  c.moveTo(x - 48, y - 4);
+  c.bezierCurveTo(x - 52, y - 30, x - 26 + lean * 16, y - top - 8, x + lean * 18, y - top);
+  c.bezierCurveTo(x + 26 + lean * 16, y - top - 8, x + 52, y - 30, x + 48, y - 4);
+  c.bezierCurveTo(x + 40, y + 13, x - 40, y + 13, x - 48, y - 4);
+  c.fillStyle = color;
+  c.fill();
+  oval(c, x - lean * 10, y - 15, 32, taken ? 11 : 9, shade(color, -0.2));
+  strokePath(c, shade(color, 0.22), 1.6, () => {
+    c.moveTo(x + lean * 18, y - top + 2);
+    c.quadraticCurveTo(x + 34 + lean * 8, y - 30, x + 37, y + 1);
+  });
+}
+
+function drawStool(c, x, y) {
+  oval(c, x, y + 4, 25, 8, 'rgba(0,0,0,.32)');
+  for (const s of [-1, 1]) strokePath(c, '#3f2a25', 5, () => { c.moveTo(x + s * 11, y - 30); c.lineTo(x + s * 18, y + 3); });
+  strokePath(c, '#5a3d33', 3.5, () => { c.moveTo(x - 15, y - 10); c.lineTo(x + 15, y - 10); });
+  oval(c, x, y - 30, 24, 9, '#7a4d36');
+  oval(c, x, y - 34, 23, 8, '#c07a4e');
+}
+
+/** Gitar di titik (0,0) = tengah badan gitar, leher mengarah ke kanan. */
+function drawGuitar(c) {
+  box(c, 10, -2.6, 38, 5.2, 1, '#4a2d24');
+  box(c, 46, -4, 10, 8, 2, '#2f1d1a');
+  oval(c, -7, 0, 14, 12.5, '#b87439');
+  oval(c, 8, 0, 10.5, 9.5, '#b87439');
+  oval(c, -7, 0, 12, 10.5, '#d79a55');
+  oval(c, 8, 0, 8.5, 7.5, '#d79a55');
+  oval(c, 3, 0, 4, 4, '#3b2119');
+  c.fillStyle = 'rgba(255,245,225,.6)';
+  c.fillRect(-12, -0.8, 58, 1.6);
+}
+
+const STAND_POSE = { x: GUITAR.x, y: GUITAR.y - 27, turn: -Math.PI / 2 + 0.06, size: 1.35 };
+// Tempat kopi muncul di mesin dan buku di rak
+const ITEM_HOME = { coffee: { x: 1290, y: 266 }, book: { x: 175, y: 252 } };
+
+function drawGuitarAt(c, { x, y, turn, size }) {
+  c.save();
+  c.translate(x, y);
+  c.rotate(turn);
+  c.scale(size, size);
+  drawGuitar(c);
+  c.restore();
+}
+
+function drawGuitarStand(c, alpha) {
+  const { x, y } = GUITAR;
+  oval(c, x, y, 27, 8, 'rgba(0,0,0,.3)');
+  strokePath(c, '#2d2430', 4, () => {
+    c.moveTo(x - 18, y); c.lineTo(x, y - 40); c.lineTo(x + 18, y);
+    c.moveTo(x, y - 40); c.lineTo(x, y - 62);
+  });
+  if (alpha <= 0) return;
+  c.globalAlpha = alpha;
+  drawGuitarAt(c, STAND_POSE);
+  c.globalAlpha = 1;
+}
+
+function drawCup(c, x, y, showCoffee) {
+  box(c, x - 6, y - 8, 12, 13, 3, '#fffaf0');
+  c.fillStyle = '#c8453d';
+  c.fillRect(x - 6, y - 4, 12, 5);
+  // Saat diminum cangkirnya miring, jadi permukaan kopinya tidak terlihat
+  if (showCoffee) oval(c, x, y - 8, 6, 2.1, '#4a2a1d');
+}
+
+/** Seberapa jauh barang dari tangan: 0 = di tangan, 1 = di tempatnya. */
+function itemDistance({ taking, at }, now) {
+  const f = Math.min(1, Math.max(0, (now - at) / ITEM_MS));
+  const eased = f * f * (3 - 2 * f);
+  return taking ? 1 - eased : eased;
+}
+
+/** Kopi / buku yang berpindah. Gitar digambar di drawAvatar supaya lapisannya tidak berubah. */
+function drawMovingItem(c, p, now) {
+  const { item } = p.itemMove;
+  if (item === 'guitar') return;
+  const k = itemDistance(p.itemMove, now);
+  const mix = (a, b) => a + (b - a) * k;
+  const arc = Math.sin(k * Math.PI) * 12;
+  const home = ITEM_HOME[item];
+  const x = mix(p.x + 14, home.x);
+  const y = mix(p.y - 34, home.y) - arc;
+  c.globalAlpha = Math.min(1, (1 - k) * 5); // menyatu dengan rak / mesin di ujungnya
+  if (item === 'coffee') {
+    drawCup(c, x, y, true);
+  } else {
+    box(c, x - 8, y - 10, 16, 20, 2, '#c05a48');
+    c.fillStyle = '#f4e6cd';
+    c.fillRect(x + 5, y - 8, 2, 16);
+  }
+  c.globalAlpha = 1;
+}
+
+function drawLantern(c, t) {
+  const { x, y } = LANTERN;
+  const flick = Math.sin(t * 9) * 0.7 + Math.sin(t * 5.3) * 0.7;
+  oval(c, x, y, 19, 6, 'rgba(0,0,0,.35)');
+  strokePath(c, '#2d2430', 2.5, () => c.arc(x, y - 32, 9, Math.PI, TAU));
+  box(c, x - 13, y - 34, 26, 5, 2, '#3b303c');
+  box(c, x - 11, y - 29, 22, 24, 3, '#ffd9a0');
+  oval(c, x, y - 14 - flick * 0.5, 4, 7 + flick, '#fff6dc');
+  c.fillStyle = '#3b303c';
+  c.fillRect(x - 1, y - 29, 2, 7);
+  box(c, x - 14, y - 6, 28, 7, 2, '#3b303c');
+}
+
+/** Jam dinding: waktu lokal, dengan cincin yang terisi saat timer fokus berjalan. */
+function drawClock(c, timer) {
+  const { x, y, r } = CLOCK;
+  oval(c, x + 2, y + 4, r + 4, r + 4, 'rgba(0,0,0,.25)');
+  oval(c, x, y, r + 4, r + 4, '#6d4630');
+  oval(c, x, y, r, r, '#f4e6cd');
+  if (timer) {
+    strokePath(c, timer.phase === 'focus' ? '#d9643f' : '#4f9a83', 6, () => {
+      c.arc(x, y, r - 3.5, -Math.PI / 2, -Math.PI / 2 + TAU * Math.max(0.002, timer.progress));
+    });
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU;
+    oval(c, x + Math.sin(a) * (r - 9), y - Math.cos(a) * (r - 9), 1.1, 1.1, '#6d4630');
+  }
+  const d = new Date();
+  const m = d.getMinutes() + d.getSeconds() / 60;
+  for (const [turn, len, width] of [[((d.getHours() % 12) + m / 60) / 12, 9, 3], [m / 60, 14, 2]]) {
+    strokePath(c, '#3a2630', width, () => { c.moveTo(x, y); c.lineTo(x + Math.sin(turn * TAU) * len, y - Math.cos(turn * TAU) * len); });
+  }
+  oval(c, x, y, 2.2, 2.2, '#3a2630');
 }
 
 function drawChair(c, side) {
@@ -396,7 +754,27 @@ function drawChair(c, side) {
   oval(c, x, 537, 29, 11, '#4f7f7c');
 }
 
-function drawTable(c, lamp, t) {
+/** Papan tic-tac-toe mini di atas meja, supaya yang lain bisa ikut melihat. */
+function drawMiniGame(c, game) {
+  const { x, top } = TABLE;
+  c.save();
+  c.translate(x, top + 15);
+  c.transform(1, 0, 0, 0.52, 0, 0);
+  box(c, -17, -17, 34, 34, 2, '#fff3df');
+  strokePath(c, '#a98d78', 1.4, () => {
+    for (const d of [-5, 5]) { c.moveTo(d, -14); c.lineTo(d, 14); c.moveTo(-14, d); c.lineTo(14, d); }
+  });
+  game.board.forEach((mark, i) => {
+    if (!mark) return;
+    const mx = ((i % 3) - 1) * 10;
+    const my = (Math.floor(i / 3) - 1) * 10;
+    if (mark === 'o') strokePath(c, '#2f7d84', 2.4, () => c.arc(mx, my, 3, 0, TAU));
+    else strokePath(c, '#c8453d', 2.4, () => { c.moveTo(mx - 3, my - 3); c.lineTo(mx + 3, my + 3); c.moveTo(mx + 3, my - 3); c.lineTo(mx - 3, my + 3); });
+  });
+  c.restore();
+}
+
+function drawTable(c, lamp, t, game) {
   const { x, y, top } = TABLE;
   oval(c, x, y + 4, 60, 15, 'rgba(0,0,0,.32)');
   c.fillStyle = '#4a2d24';
@@ -421,6 +799,7 @@ function drawTable(c, lamp, t) {
     }
     c.stroke();
   }
+  if (game) drawMiniGame(c, game);
   // Lampu meja
   oval(c, x, top - 2, 15, 6, '#2d2430');
   c.fillStyle = '#3b303c';
@@ -437,7 +816,7 @@ function drawTable(c, lamp, t) {
 
 /* ---------- Avatar ---------- */
 
-/** Digambar relatif ke titik kaki (0,0). `p` = { color, dir, status, seat, walk, moving, emote } */
+/** Digambar relatif ke titik kaki (0,0). `p` = { gender, color, dir, status, seat, walk, moving, emote } */
 export function drawAvatar(c, p, t) {
   const main = p.color;
   const dark = shade(main, -0.22);
@@ -445,23 +824,51 @@ export function drawAvatar(c, p, t) {
   const seated = Boolean(p.seat);
   const side = p.dir === 'left' ? -1 : p.dir === 'right' ? 1 : 0;
   const back = p.dir === 'up' && !seated;
-  const swing = p.moving ? Math.sin(p.walk) : 0;
+  const dancing = p.emote?.type === 'dance' && !p.moving;
+  const swing = p.moving ? Math.sin(p.walk) : dancing && !p.seat ? Math.sin(t * 7) : 0;
   const bob = p.moving ? Math.abs(Math.cos(p.walk)) * 3 : Math.sin(t * 2 + p.color.charCodeAt(2)) * 0.8;
   const emote = p.emote?.type;
+  const kind = SEATS[p.seat]?.kind;
+  const busy = p.petting || p.itemMoving || ['wave', 'clap', 'shock', 'dance'].includes(emote) || back;
+  const item = busy ? null : p.item;
+  const front = side || 1; // tangan yang memegang
+  // Seruput: cangkir naik ke mulut, ditahan sebentar, lalu turun
+  const sipF = item === 'coffee' && p.sipAt ? (t * 1000 - p.sipAt) / SIP_MS : 1;
+  const sipRaw = sipF > 0 && sipF < 1 ? Math.min(1, sipF * 3.5, (1 - sipF) * 3.5) : 0;
+  const sip = sipRaw * sipRaw * (3 - 2 * sipRaw);
+  // Tujuan cangkir = mulut, yang ikut bergeser saat wajah menghadap samping
+  const cupX = front * 17 + (side * 9 + 2 - front * 17) * sip;
+  const cupY = -33 - sip * 13;
+  const strum = p.strumUntil > t * 1000 ? Math.sin(t * 34) * 5 : 0;
   const nod = emote === 'nod' ? Math.abs(Math.sin(t * 7)) * 5 : 0;
 
   c.save();
   if (seated) {
-    c.translate(0, -14);
-    // Paha & kaki menghadap meja
-    box(c, side > 0 ? -8 : -20, -16, 28, 13, 6, '#39344a');
-    box(c, side > 0 ? 9 : -20, -10, 11, 22, 4, '#39344a');
+    c.translate(0, -{ chair: 14, stool: 27, sofa: 19, bean: 6 }[kind]);
+    if (kind === 'bean') {
+      // Rebahan: badan bersandar ke belakang, kaki selonjor
+      c.rotate(-side * 0.26);
+      if (side) box(c, side > 0 ? -6 : -36, -17, 42, 13, 6, '#39344a');
+    } else if (side) {
+      box(c, side > 0 ? -8 : -20, -16, 28, 13, 6, '#39344a');
+      box(c, side > 0 ? 9 : -20, -10, 11, 22, 4, '#39344a');
+    }
+    if (!side) for (const s of [-1, 1]) box(c, s * 8.5 - 6, -15, 12, kind === 'bean' ? 22 : 29, 5, '#39344a');
   } else {
+    if (p.petting) c.rotate(side * 0.1); // condong ke kucing
     oval(c, 0, 0, 21, 7, 'rgba(0,0,0,.32)');
     box(c, -12, -18 - Math.max(0, swing) * 5, 10, 18, 4, '#39344a');
     box(c, 2, -18 - Math.max(0, -swing) * 5, 10, 18, 4, '#39344a');
   }
   c.translate(0, -bob);
+  if (dancing) {
+    c.rotate(Math.sin(t * 7) * 0.12);
+    c.translate(0, -Math.abs(Math.sin(t * 7)) * 5);
+  } else if (emote === 'laugh') c.translate(0, Math.sin(t * 28) * 1.3);
+  else if (emote === 'shock') {
+    const f = (t * 1000 - p.emote.at) / 280;
+    if (f > 0 && f < 1) c.translate(0, -Math.sin(f * Math.PI) * 15);
+  }
 
   // Badan hoodie
   c.beginPath();
@@ -479,20 +886,67 @@ export function drawAvatar(c, p, t) {
     c.fill();
   }
 
+  // Gitar di tangan dan yang sedang berpindah memakai jalur gambar yang sama, jadi tidak ada lompatan
+  const guitarMoving = p.itemMoving && p.itemMove.item === 'guitar';
+  const away = guitarMoving ? itemDistance(p.itemMove, t * 1000) : 0;
+  if (item === 'guitar' || guitarMoving) {
+    const mix = (a, b) => a + (b - a) * away;
+    c.save();
+    c.scale(guitarMoving ? 1 : front, 1);
+    drawGuitarAt(c, {
+      x: mix(-3, STAND_POSE.x - p.x),
+      y: mix(-25, STAND_POSE.y - p.y + bob) - Math.sin(away * Math.PI) * 12,
+      turn: mix(-0.42, STAND_POSE.turn),
+      size: mix(1, STAND_POSE.size),
+    });
+    c.restore();
+  }
+
   // Lengan
   c.lineCap = 'round';
   c.lineWidth = 10;
   c.strokeStyle = dark;
+  const petSide = p.petting ? side || Math.sign(p.pet.spot.handX - p.x) : 0;
   for (const s of [-1, 1]) {
+    if (s === petSide) continue; // digambar oleh drawPetArm
     c.beginPath();
     c.moveTo(s * 16, -40);
     let hand = [s * 21, -20 + s * swing * 3];
     if (emote === 'wave' && s === (side || 1)) hand = [s * 30 + Math.sin(t * 12) * 5, -66];
-    else if (seated) hand = [side * 21 + s * 4, -27];
+    else if (dancing) hand = [s * 27, -52 - Math.sin(t * 7) * s * 14];
+    else if (emote === 'clap') hand = [side * 6 + s * (4 + Math.abs(Math.sin(t * 11)) * 11), -38];
+    else if (emote === 'shock') hand = [s * 19, -49];
+    else if (item === 'book') hand = [side * 7 + s * 11, -27];
+    else if (item === 'guitar' || guitarMoving) {
+      const hold = s === front ? [front * 25, -38] : [-front * 1, -26 + strum];
+      hand = hold.map((v, i) => v + (hand[i] - v) * away); // tangan ikut melepas / meraih
+    }
+    else if (item === 'coffee' && s === front) hand = [cupX, cupY + 3];
+    else if (kind === 'chair') hand = [side * 21 + s * 4, -27];
+    else if (seated) hand = [s * 13, -19];
     c.lineTo(...hand);
     c.stroke();
     oval(c, hand[0], hand[1], 4.6, 4.6, '#efc6a2');
   }
+
+  if (item === 'book') {
+    const bx = side * 7;
+    const flip = Math.max(0, Math.sin(t * 0.7 + p.color.charCodeAt(2)) - 0.93) * 60; // sesekali membalik halaman
+    for (const s of [-1, 1]) {
+      c.beginPath();
+      c.moveTo(bx, -26);
+      c.lineTo(bx + s * 14, -30);
+      c.lineTo(bx + s * 14, -43);
+      c.lineTo(bx, -39);
+      c.closePath();
+      c.fillStyle = s < 0 ? '#a8493a' : '#c05a48';
+      c.fill();
+    }
+    strokePath(c, '#f4e6cd', 2, () => { c.moveTo(bx - 13, -44); c.lineTo(bx, -40 - flip); c.lineTo(bx + 13, -44); });
+  }
+
+  // Dari belakang, gitar tersandang di punggung (bukan menghilang)
+  if (back && p.item === 'guitar' && !p.itemMoving) drawGuitarAt(c, { x: -5, y: -24, turn: -0.95, size: 1 });
 
   // Kepala + tudung
   const hy = -62 + nod;
@@ -506,6 +960,21 @@ export function drawAvatar(c, p, t) {
   c.fill();
   if (!back) {
     const fx = side * 6;
+    const long = p.gender === 'p';
+    if (long) {
+      // Rambut panjang keluar dari tudung, jatuh di depan bahu
+      for (const s of [-1, 1]) {
+        if (s === side) continue;
+        c.beginPath();
+        c.moveTo(fx + s * 9, hy + 4);
+        c.quadraticCurveTo(fx + s * 21, hy + 14, fx + s * 15, hy + 34);
+        c.quadraticCurveTo(fx + s * 9, hy + 36, fx + s * 7, hy + 30);
+        c.quadraticCurveTo(fx + s * 10, hy + 18, fx + s * 4, hy + 10);
+        c.closePath();
+        c.fillStyle = '#4a2f2c';
+        c.fill();
+      }
+    }
     oval(c, fx, hy, 17.5, 16, deep);
     oval(c, fx, hy + 1.5, 15, 13.5, '#f3cfae');
     // Poni
@@ -515,25 +984,42 @@ export function drawAvatar(c, p, t) {
     c.quadraticCurveTo(fx + 12, hy - 14, fx + 14.5, hy - 1);
     c.quadraticCurveTo(fx + 6, hy - 8, fx - 1, hy - 5);
     c.quadraticCurveTo(fx - 8, hy - 7, fx - 14.5, hy - 1);
-    c.fillStyle = '#3c2a2c';
+    c.fillStyle = long ? '#4a2f2c' : '#3c2a2c';
     c.fill();
     const ex = fx + side * 3;
-    const closed = p.status === 'rebahan' || emote === 'sleepy' || (t + p.color.charCodeAt(3)) % 4.2 < 0.13;
+    const closed = sip > 0.6 || p.status === 'rebahan' || emote === 'sleepy' || (t + p.color.charCodeAt(3)) % 4.2 < 0.13;
     c.strokeStyle = c.fillStyle = '#33232a';
     c.lineWidth = 1.8;
     for (const s of [-1, 1]) {
-      if (closed) {
+      if (emote === 'laugh' || dancing) {
+        c.beginPath();
+        c.arc(ex + s * 5.5, hy + 3.5, 2.8, Math.PI + 0.2, TAU - 0.2);
+        c.stroke();
+      } else if (emote === 'shock') {
+        oval(c, ex + s * 5.5, hy + 1.5, 3.8, 4.2, '#ffffff');
+        oval(c, ex + s * 5.5, hy + 1.5, 1.7, 2, '#33232a');
+      } else if (closed) {
         c.beginPath();
         c.arc(ex + s * 5.5, hy + 1.5, 2.6, 0.2, Math.PI - 0.2);
         c.stroke();
       } else {
         oval(c, ex + s * 5.5, hy + 2.5, 2, 2.6, '#33232a');
       }
+      if (long && !closed) strokePath(c, '#33232a', 1.3, () => { c.moveTo(ex + s * 7, hy + 1); c.lineTo(ex + s * 9.4, hy - 0.8); });
+      if (p.gender === 'l') strokePath(c, '#3c2a2c', 1.7, () => { c.moveTo(ex + s * 3.4, hy - 2.6); c.lineTo(ex + s * 7.6, hy - 2.9); });
       oval(c, ex + s * 9, hy + 7.5, 2.8, 1.7, 'rgba(225,110,100,.45)');
     }
-    c.beginPath();
-    c.arc(ex, hy + 6.5, 2.4, 0.3, Math.PI - 0.3);
-    c.stroke();
+    if (emote === 'laugh' || dancing) {
+      c.beginPath();
+      c.arc(ex, hy + 6.5, 4, 0, Math.PI);
+      c.fillStyle = '#8f3a3a';
+      c.fill();
+    } else if (emote === 'shock') oval(c, ex, hy + 9, 2.4, 3, '#8f3a3a');
+    else {
+      c.beginPath();
+      c.arc(ex, hy + 6.5, 2.4, 0.3, Math.PI - 0.3);
+      c.stroke();
+    }
     // Tali hoodie
     c.strokeStyle = '#f4eadb';
     c.lineWidth = 1.7;
@@ -543,6 +1029,16 @@ export function drawAvatar(c, p, t) {
       c.lineTo(fx * 0.6 + s * 6, -34);
       c.stroke();
     }
+  }
+  if (item === 'coffee') {
+    const cx = cupX;
+    const cy = cupY;
+    drawCup(c, cx, cy, sip < 0.5);
+    strokePath(c, '#efc6a2', 5, () => { c.moveTo(cx - 3, cy + 2); c.lineTo(cx + 3, cy + 2); });
+    strokePath(c, 'rgba(255,245,230,.45)', 1.4, () => {
+      c.moveTo(cx, cy - 11);
+      c.quadraticCurveTo(cx + 3 * Math.sin(t * 2), cy - 15, cx, cy - 20);
+    });
   }
   // "Lagi fokus" = pakai headphone
   if (p.status === 'fokus') {
@@ -593,7 +1089,7 @@ const STATUS_DOT = { fokus: '#f0a35e', sapa: '#8fd08c', rebahan: '#9db4f0' };
 
 function drawLabels(c, p, now, k) {
   c.save();
-  c.translate(p.x, p.y - (p.seat ? 110 : 97));
+  c.translate(p.x, p.y - ({ chair: 110, stool: 123, sofa: 115, bean: 101 }[SEATS[p.seat]?.kind] ?? 97));
   c.scale(k, k);
   c.textAlign = 'center';
   c.textBaseline = 'middle';
@@ -634,6 +1130,12 @@ function drawLabels(c, p, now, k) {
     y -= bh + 10;
   }
 
+  if (!p.bubble && p.typingUntil > now) {
+    box(c, -21, y - 26, 42, 21, 10, '#fff3df');
+    for (const i of [-1, 0, 1]) oval(c, i * 10, y - 15.5 - Math.max(0, Math.sin(now / 160 - i)) * 3, 2.7, 2.7, '#5a3a4a');
+    y -= 29;
+  }
+
   if (p.emote) {
     const f = (now - p.emote.at) / (p.emote.until - p.emote.at);
     const pop = Math.min(1, f * 9);
@@ -658,6 +1160,8 @@ export function createScene(canvas) {
   const lc = light.getContext('2d');
 
   const view = { w: 1, h: 1, dpr: 1, scale: 1, camX: W / 2, camY: 430, bottomInset: 0 };
+  let inset = 0; // mengikuti bottomInset pelan-pelan supaya ruangan tidak melompat
+  let lastState = null;
   const rain = Array.from({ length: 95 }, () => ({
     x: Math.random(), y: Math.random(), v: 0.9 + Math.random() * 0.8, len: 10 + Math.random() * 14,
   }));
@@ -665,8 +1169,11 @@ export function createScene(canvas) {
     x: Math.random(), y: Math.random(), v: 0.01 + Math.random() * 0.05, r: 1.2 + Math.random() * 1.8,
   }));
   const hearts = [];
-  let catAwakeUntil = 0;
+  let sky = { from: 'night', to: 'night', mix: 0, daylight: 0, rain: 1 };
+  let catRoute = null;
+  const cat = { x: HOME.x, y: HOME.y, moving: false, dir: -1, edge: 1, lift: 0, awakeUntil: 0, rollAt: -1e6, press: 0 };
   let tableLamp = 0.3;
+  let guitarAlpha = 1;
   let dim = 1;
   let tallest = 0;
 
@@ -680,8 +1187,14 @@ export function createScene(canvas) {
     const contain = Math.min(w / W, tallest / H);
     const cover = Math.max(w / W, tallest / H);
     view.scale = Math.min(cover, Math.max(contain * 1.25, 0.8));
-    canvas.width = Math.round(w * view.dpr);
-    canvas.height = Math.round(h * view.dpr);
+    // Mengisi width/height selalu mengosongkan kanvas, jadi lakukan hanya bila ukurannya berubah
+    const cw = Math.round(w * view.dpr);
+    const ch = Math.round(h * view.dpr);
+    const changed = canvas.width !== cw || canvas.height !== ch;
+    if (changed) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
 
     const px = Math.min(view.scale * view.dpr, 2.2);
     const bw = Math.round(W * px);
@@ -692,11 +1205,13 @@ export function createScene(canvas) {
       bc.scale(px, px);
       drawStatic(bc);
     }
+    if (changed && lastState) render(lastState, 1e-6, performance.now()); // jangan tampilkan kanvas kosong
   }
 
   function moveCamera(target, dt) {
     const halfW = view.w / view.scale / 2;
-    const visibleH = (view.h - view.bottomInset) / view.scale;
+    inset += (view.bottomInset - inset) * (dt === 0 ? 1 : 1 - Math.exp(-7 * dt));
+    const visibleH = (view.h - inset) / view.scale;
     const limit = (v, half, size) => (half * 2 >= size ? size / 2 : Math.max(half, Math.min(size - half, v)));
     const tx = limit(target.x, halfW, W);
     // Tampilkan bagian atas ruangan selama kaki avatar masih terlihat di atas tombol bawah.
@@ -708,11 +1223,27 @@ export function createScene(canvas) {
     view.camY += (ty - view.camY) * k;
   }
 
-  const originY = () => (view.h - view.bottomInset) / 2;
+  const originY = () => (view.h - inset) / 2;
   const toWorld = (sx, sy) => ({
     x: (sx - view.w / 2) / view.scale + view.camX,
     y: (sy - originY()) / view.scale + view.camY,
   });
+
+  // Kota di tiap suasana digambar sekali, lalu tinggal dipudarkan bergantian
+  const cities = {};
+  function cityImage(name) {
+    if (!cities[name]) {
+      const img = document.createElement('canvas');
+      img.width = WINDOW.w * 2;
+      img.height = WINDOW.h * 2;
+      const ic = img.getContext('2d');
+      ic.scale(2, 2);
+      ic.translate(-WINDOW.x, -WINDOW.y);
+      drawCity(ic, SKIES[name]);
+      cities[name] = img;
+    }
+    return cities[name];
+  }
 
   function drawWindow(dt, t) {
     const { x, y, w, h } = WINDOW;
@@ -720,10 +1251,36 @@ export function createScene(canvas) {
     c.beginPath();
     c.rect(x, y, w, h);
     c.clip();
-    c.strokeStyle = 'rgba(190,210,255,.36)';
+    c.drawImage(cityImage(sky.from), x, y, w, h);
+    if (sky.mix > 0 && sky.to !== sky.from) {
+      c.globalAlpha = sky.mix;
+      c.drawImage(cityImage(sky.to), x, y, w, h);
+      c.globalAlpha = 1;
+    }
+    // Langit cerah: bulan & bintang di malam hari, matahari di siang hari
+    const clear = 1 - sky.rain;
+    if (clear > 0.02) {
+      const night = Math.max(0, 1 - sky.daylight * 2.2);
+      c.globalAlpha = clear * night;
+      for (let i = 0; i < 26; i++) {
+        const twinkle = 0.6 + 0.4 * Math.sin(t * 1.5 + i * 2.4);
+        oval(c, x + ((i * 137) % w), y + 6 + ((i * 53) % 58), 1.2 * twinkle, 1.2 * twinkle, '#fff6dc');
+      }
+      oval(c, x + 555, y + 34, 15, 15, '#fbeecb');
+      oval(c, x + 550, y + 30, 3.4, 3, 'rgba(200,180,140,.5)');
+      oval(c, x + 560, y + 39, 2.4, 2.2, 'rgba(200,180,140,.5)');
+      c.globalAlpha = clear * (1 - night);
+      glow(c, x + 555, y + 36, 70, '255,240,190', 0.6);
+      oval(c, x + 555, y + 36, 14, 14, '#fff4cf');
+      c.globalAlpha = 1;
+    } else {
+      c.fillStyle = `rgba(120,135,155,${sky.daylight * 0.3})`; // mendung
+      c.fillRect(x, y, w, h);
+    }
+    c.strokeStyle = sky.daylight > 0.7 ? 'rgba(240,247,255,.6)' : 'rgba(190,210,255,.36)';
     c.lineWidth = 1.3;
     c.beginPath();
-    for (const d of rain) {
+    for (const d of rain.slice(0, Math.round(rain.length * sky.rain))) {
       d.y += d.v * dt * 1.5;
       if (d.y > 1.1) {
         d.y = -0.12;
@@ -736,7 +1293,7 @@ export function createScene(canvas) {
     }
     c.stroke();
     // Butiran air merayap di kaca
-    for (const b of beads) {
+    for (const b of beads.slice(0, Math.round(beads.length * (0.15 + 0.85 * sky.rain)))) {
       b.y += b.v * dt * (1 + Math.sin(t * 1.4 + b.x * 40));
       if (b.y > 1.02) {
         b.y = 0;
@@ -752,6 +1309,7 @@ export function createScene(canvas) {
     c.fillStyle = '#54342a';
     for (const f of [1, 2, 3]) c.fillRect(x + (w * f) / 4 - 4, y, 8, h);
     c.fillRect(x, y + 58, w, 7);
+    drawSill(c);
   }
 
   const bulbs = Array.from({ length: 13 }, (_, i) => {
@@ -793,16 +1351,18 @@ export function createScene(canvas) {
     lc.setTransform(1, 0, 0, 1, 0, 0);
     lc.globalCompositeOperation = 'source-over';
     // Ambient: gelap kebiruan -> hangat terang sesuai dimmer
-    lc.fillStyle = `rgb(${56 + dim * 98},${52 + dim * 86},${86 + dim * 62})`;
+    const day = sky.daylight;
+    lc.fillStyle = `rgb(${56 + dim * 98 + day * 74},${52 + dim * 86 + day * 80},${86 + dim * 62 + day * 66})`;
     lc.fillRect(0, 0, light.width, light.height);
     lc.scale(LIGHT_SCALE, LIGHT_SCALE);
     lc.globalCompositeOperation = 'lighter';
-    const lampPower = 0.3 + dim * 0.6;
+    const lampPower = (0.3 + dim * 0.6) * (1 - day * 0.55);
     glow(lc, FLOOR_LAMP.x, 290, 400, '255,190,110', lampPower);
     glow(lc, 1230, 250, 330, '255,185,110', lampPower * 0.75);
-    glow(lc, 700, 250, 430, '110,130,210', 0.34);
+    glow(lc, LANTERN.x, LANTERN.y - 20, 250, '255,180,105', 0.5);
+    glow(lc, 700, 250, 430, day > 0.5 ? '200,215,225' : '110,130,210', 0.34);
     glow(lc, 700, TABLE.top - 14, 230 + tableLamp * 190, '255,196,120', 0.12 + tableLamp * 0.85);
-    lc.fillStyle = 'rgba(150,150,150,.75)';
+    lc.fillStyle = `rgba(150,150,150,${0.75 + day * 0.25})`;
     lc.fillRect(WINDOW.x, WINDOW.y, WINDOW.w, WINDOW.h);
 
     c.globalCompositeOperation = 'multiply';
@@ -811,6 +1371,7 @@ export function createScene(canvas) {
     c.globalCompositeOperation = 'lighter';
     glow(c, FLOOR_LAMP.x, FLOOR_LAMP.y - 180, 125, '255,140,60', 0.1 + dim * 0.16);
     glow(c, TABLE.x, TABLE.top - 48, 50 + tableLamp * 90, '255,190,100', 0.06 + tableLamp * 0.44);
+    glow(c, LANTERN.x, LANTERN.y - 17, 62, '255,170,80', 0.3 + Math.sin(performance.now() / 170) * 0.03);
     for (const b of bulbs) glow(c, b.x, b.y + 4, 22, '255,190,100', 0.4);
     c.globalCompositeOperation = 'source-over';
   }
@@ -829,6 +1390,11 @@ export function createScene(canvas) {
       c.translate(h.x + Math.sin(h.age * 4 + h.phase) * 7, h.y - f * 72);
       c.scale(h.size, h.size);
       c.globalAlpha = Math.min(1, (1 - f) * 2.2);
+      if (h.note) {
+        drawIcon(c, 'music', 0, 0, 20, h.color);
+        c.restore();
+        continue;
+      }
       c.beginPath();
       c.moveTo(0, 7);
       c.bezierCurveTo(-13, -2, -7, -11, 0, -4);
@@ -839,13 +1405,62 @@ export function createScene(canvas) {
     }
   }
 
-  /** Satu frame. `s` = { players, notes, chatOpen, dimTarget, target, focus } */
+  /** info = { spot, path, elapsed, duration } dari server. */
+  function setCat(info) {
+    const { x, y } = CAT_SPOTS[info.spot];
+    catRoute = null;
+    Object.assign(cat, { x, y, moving: false });
+    if (info.path) {
+      const legs = info.path.slice(1).map((p, i) => ({ a: info.path[i], b: p, length: Math.hypot(p.x - info.path[i].x, p.y - info.path[i].y) }));
+      catRoute = { legs, total: legs.reduce((sum, l) => sum + l.length, 0), start: performance.now() - info.elapsed, duration: info.duration, x, y };
+    }
+    updateCat(performance.now());
+  }
+
+  function updateCat(now) {
+    if (catRoute) {
+      const f = Math.max(0, (now - catRoute.start) / catRoute.duration);
+      if (f >= 1) {
+        Object.assign(cat, { x: catRoute.x, y: catRoute.y, moving: false });
+        catRoute = null;
+      } else {
+        let left = f * catRoute.total;
+        const leg = catRoute.legs.find((l) => l.length >= left || ((left -= l.length), false)) ?? catRoute.legs.at(-1);
+        const k = leg.length ? Math.min(1, left / leg.length) : 1;
+        cat.x = leg.a.x + (leg.b.x - leg.a.x) * k;
+        cat.y = leg.a.y + (leg.b.y - leg.a.y) * k;
+        if (Math.abs(leg.b.x - leg.a.x) > 3) cat.dir = Math.sign(leg.b.x - leg.a.x);
+        cat.moving = true;
+        cat.edge = Math.min(1, (now - catRoute.start) / 250, (catRoute.duration - (now - catRoute.start)) / 250);
+      }
+    }
+    Object.assign(HOTSPOTS[0], { x: cat.x - 75, y: cat.y - 60 });
+  }
+
+  /** Satu frame. `s` = { players, notes, tableFull, timer, sky, paint, playing, game, dimTarget, target, focus } */
   function render(s, dt, now) {
+    lastState = s;
     const t = now / 1000;
     const ease = 1 - Math.exp(-3.5 * dt);
-    tableLamp += ((s.chatOpen ? 1 : 0.22) - tableLamp) * ease;
+    tableLamp += ((s.tableFull ? 1 : 0.22) - tableLamp) * ease;
     dim += (s.dimTarget - dim) * ease;
     moveCamera(s.focus, dt);
+    sky = s.sky;
+    updateCat(now);
+    // Bangun cepat, terlelap lagi pelan-pelan
+    const awake = cat.moving || now < cat.awakeUntil;
+    cat.lift += ((awake ? 1 : 0) - cat.lift) * (1 - Math.exp(-(awake ? 8 : 1.6) * dt));
+    for (const p of s.players) p.petting = Boolean(p.pet) && now < p.pet.until && !p.moving && !p.seat;
+    for (const p of s.players) p.itemMoving = Boolean(p.itemMove) && now - p.itemMove.at < ITEM_MS;
+    const movers = s.players.filter((p) => p.itemMoving);
+    // Kalau pemegang gitar keluar ruangan, gitar muncul lagi perlahan di dudukannya
+    const guitarMoving = movers.some((p) => p.itemMove.item === 'guitar');
+    const guitarHeld = s.players.some((p) => p.item === 'guitar');
+    if (guitarMoving) guitarAlpha = 1;
+    else if (guitarHeld) guitarAlpha = 0;
+    else guitarAlpha = Math.min(1, guitarAlpha + dt * 2);
+    const petters = s.players.filter((p) => p.petting);
+    cat.press += ((petters.length ? 1 : 0) - cat.press) * (1 - Math.exp(-9 * dt));
 
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = '#1a1220';
@@ -857,6 +1472,7 @@ export function createScene(canvas) {
 
     c.drawImage(base, 0, 0, W, DRAW_H);
     drawWindow(dt, t);
+    drawClock(c, s.timer);
     drawStringLights(t);
     drawNotes(s.notes);
 
@@ -873,10 +1489,20 @@ export function createScene(canvas) {
     const items = [
       { y: 338, draw: () => drawPlant(c, 322, 338, 0.95, t, 0) },
       { y: FLOOR_LAMP.y, draw: () => drawFloorLamp(c, dim) },
+      { y: 466, draw: () => drawSofa(c) },
+      ...Object.entries(SEATS).filter(([, seat]) => seat.kind === 'stool').map(([, seat]) => (
+        { y: seat.y - 1, draw: () => drawStool(c, seat.x, seat.y) })),
+      ...Object.entries(BEAN_COLORS).map(([id, color]) => (
+        { y: SEATS[id].y - 1, draw: () => drawBean(c, SEATS[id], color, s.players.some((p) => p.seat === id)) })),
+      { y: GUITAR.y, draw: () => drawGuitarStand(c, guitarMoving ? 0 : guitarAlpha) },
+      { y: LANTERN.y, draw: () => drawLantern(c, t) },
       { y: 556, draw: () => { drawChair(c, 'left'); drawChair(c, 'right'); } },
-      { y: TABLE.y, draw: () => drawTable(c, tableLamp, t) },
-      { y: CAT.y + 15, draw: () => drawCat(c, t, now < catAwakeUntil) },
-      { y: 738, draw: () => drawPlant(c, 1290, 738, 1.35, t, 2) },
+      { y: TABLE.y, draw: () => drawTable(c, tableLamp, t, s.game) },
+      { y: HOME.y - 30, draw: () => drawCushion(c) },
+      { y: VINYL.y, draw: () => drawVinyl(c, t, s.playing) },
+      { y: EASEL.y, draw: () => drawEasel(c, s.paint) },
+      { y: cat.y + 15, draw: () => { drawCat(c, t, now, cat); for (const p of petters) drawPetArm(c, p, t); } },
+      { y: 768, draw: () => drawPlant(c, 1346, 768, 1.3, t, 2) },
       { y: 770, draw: () => drawPlant(c, 66, 770, 1.2, t, 4) },
       ...s.players.map((p) => ({
         y: p.seat ? SEATS[p.seat].y : p.y,
@@ -885,6 +1511,7 @@ export function createScene(canvas) {
           c.translate(p.x, p.y);
           drawAvatar(c, p, t);
           c.restore();
+          if (p.itemMoving) drawMovingItem(c, p, now);
         },
       })),
     ].sort((a, b) => a.y - b.y);
@@ -896,16 +1523,28 @@ export function createScene(canvas) {
     for (const p of [...s.players].sort((a, b) => a.y - b.y)) drawLabels(c, p, now, labelScale);
   }
 
-  function petCat(now) {
-    catAwakeUntil = now + 2200;
+  function petCat(now, roll) {
+    if (roll && now - cat.rollAt > ROLL_MS) cat.rollAt = now;
+    const rolling = now - cat.rollAt < ROLL_MS;
+    cat.awakeUntil = Math.max(cat.awakeUntil, rolling ? cat.rollAt + ROLL_MS + 1500 : now + 2800);
     const colors = ['#ff8f9f', '#ffb3a0', '#f26d85'];
-    for (let i = 0; i < 6 && hearts.length < 40; i++) {
+    for (let i = 0; i < (roll ? 18 : 5) && hearts.length < 60; i++) {
       hearts.push({
-        x: CAT.x - 26 + (Math.random() - 0.5) * 56, y: CAT.y - 42, age: -i * 0.11, life: 1.5 + Math.random() * 0.6,
+        x: cat.x - 26 + (Math.random() - 0.5) * (roll ? 130 : 56), y: cat.y - 42, age: -i * (roll ? 0.06 : 0.11), life: 1.5 + Math.random() * 0.6,
         size: 0.8 + Math.random() * 0.7, phase: Math.random() * TAU, color: colors[i % 3],
       });
     }
   }
 
-  return { view, resize, render, toWorld, petCat };
+  /** Not musik melayang dari pemain gitar. */
+  function strum(p) {
+    for (let i = 0; i < 2 && hearts.length < 60; i++) {
+      hearts.push({
+        note: true, x: p.x + (Math.random() - 0.5) * 70, y: p.y - 58, age: -i * 0.15, life: 1.7,
+        size: 0.8 + Math.random() * 0.4, phase: Math.random() * TAU, color: i ? '#a9d6e8' : '#ffd28a',
+      });
+    }
+  }
+
+  return { view, resize, render, toWorld, petCat, strum, setCat, catWalking: () => cat.moving };
 }

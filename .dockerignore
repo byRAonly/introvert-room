@@ -2,3 +2,5 @@ node_modules
 .git
 deploy
 *.md
+.env*
+data

@@ -1,7 +1,7 @@
 {
   "name": "introvert-room",
   "version": "1.0.0",
-  "description": "Introvert Room (Edisi Berdua) - ruang virtual 2D real-time untuk dua orang",
+  "description": "Introvert Room - ruang virtual 2D real-time untuk maksimal 10 orang",
   "private": true,
   "type": "module",
   "main": "server.js",
@@ -9,7 +9,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js"
   },
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=20.12" },
   "dependencies": {
     "express": "^5.1.0",
     "socket.io": "^4.8.1"

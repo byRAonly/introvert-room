@@ -5,6 +5,15 @@ services:
     init: true
     environment:
       PORT: 3000
+      TRUST_PROXY: 1
+      FOCUS_MINUTES: ${FOCUS_MINUTES:-25}
+      BREAK_MINUTES: ${BREAK_MINUTES:-5}
+      ROOM_PASSWORD: ${ROOM_PASSWORD:?Isi ROOM_PASSWORD di file .env}
+    volumes:
+      - room-data:/app/data # catatan tempel & gambar
     ports:
       # Hanya bisa diakses dari VPS itu sendiri; publik masuk lewat Nginx.
       - "127.0.0.1:3000:3000"
+
+volumes:
+  room-data:
