@@ -1,10 +1,10 @@
 import {
-  CHORDS, CODE_PATTERN, COLORS, EMOTES, GENDERS, H, ITEMS, ITEM_MS, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_SPOTS, PLAYER_SPOT, SEATS, SINGLE_ROOM, SIP_MS, STATUSES, TRACKS, W, findPath, isBlocked,
+  CHORDS, CODE_PATTERN, COLORS, EMOTES, GENDERS, H, ITEMS, ITEM_MS, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_SPOTS, PLAYER_SPOT, REACTIONS, SEATS, SINGLE_ROOM, SIP_MS, STATUSES, TRACKS, VOTE_MIN_PLAYERS, W, findPath, isBlocked,
 } from './world.js';
-import { createScene, drawAvatar, hotspotAt } from './scene.js';
+import { GUIDE, createScene, drawAvatar, hotspotAt } from './scene.js';
 import { iconSvg } from './icons.js';
 import {
-  chime, playChord, playTrack, purr, setEffects, setMusicAudible, setRain, setRainLevel, unlockAudio, wakeAudio,
+  chime, ping, playChord, playTrack, purr, setEffects, setMusicAudible, setRain, setRainLevel, unlockAudio, wakeAudio,
 } from './audio.js';
 import { outside } from './weather.js';
 
@@ -31,6 +31,8 @@ let timer = null; // { phase, total, endsAt } dalam performance.now()
 let catSpot = 0;
 let track = null; // nomor lagu yang sedang diputar
 let game = null;
+let vote = null; // voting yang sedang berjalan
+let voteTick = 0;
 let lastMessage = 0;
 let dimIndex = 0;
 
@@ -74,11 +76,11 @@ if (!token) {
 /* ---------- Toast & link ---------- */
 
 let toastTimer;
-function toast(text) {
+function toast(text, ms = 2600) {
   $('toast').textContent = text;
   $('toast').classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2600);
+  toastTimer = setTimeout(() => $('toast').classList.remove('show'), ms);
 }
 
 async function copyLink(code) {
@@ -241,6 +243,7 @@ function join(profile) {
     setCat(res.cat);
     setMusicInfo(res.music);
     setGame(res.game);
+    setVote(res.vote);
     redrawPaint(res.strokes);
     applyState(res.state, true);
     $('offline').hidden = true;
@@ -249,6 +252,20 @@ function join(profile) {
     if (firstTime) setUnread(0);
   });
 }
+
+const TOUCH = window.matchMedia('(hover: none)').matches;
+let guideUntil = 0;
+/** Beberapa detik memberi label pada semua benda yang bisa dipakai. */
+function showGuide() {
+  guideUntil = performance.now() + 7000;
+  toast(`${TOUCH ? 'Tap' : 'Klik'} benda untuk memakainya, lantai untuk jalan atau berdiri.`, 7000);
+}
+$('helpBtn').addEventListener('click', () => {
+  if (performance.now() < guideUntil) {
+    guideUntil = 0;
+    $('toast').classList.remove('show');
+  } else showGuide();
+});
 
 function enterRoom() {
   document.activeElement?.blur();
@@ -259,7 +276,6 @@ function enterRoom() {
   lastMessage = 0;
   setUnread(0);
   history.replaceState(null, '', SINGLE_ROOM ? location.pathname : `?room=${session.code}`);
-  toast('Coba klik sofa, kucing, gitar, piringan hitam, atau papan gambar.');
   addLog(null, SINGLE_ROOM ? 'Kamu masuk ruangan.' : `Kamu masuk ruangan ${session.code}.`);
   if (others().length) addLog(null, `Sudah ada di sini: ${others().map((p) => p.name).join(', ')}.`);
   measure();
@@ -274,6 +290,9 @@ function leaveRoom(message = '') {
   setTimer(null);
   setMusicInfo(null);
   setGame(null);
+  setVote(null);
+  setReply(null);
+  setMissed(0);
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
   $('chatInput').value = '';
   $('offline').hidden = true;
@@ -312,6 +331,10 @@ function applyState(state, silent = false) {
     if (seatChanged) {
       Object.assign(p, { x: data.x, y: data.y, tx: data.x, ty: data.y, dir: data.dir, moving: false });
       if (isMe) stopMoving();
+      if (isMe && data.seat && !store.get('localStorage', 'ir-stand')) {
+        store.set('localStorage', 'ir-stand', '1');
+        toast(`${TOUCH ? 'Tap' : 'Klik'} lantai untuk berdiri lagi.`);
+      }
     }
   }
   for (const [id, p] of players) {
@@ -333,21 +356,39 @@ socket.on('move', ({ id, x, y, dir }) => {
 });
 
 /** Catat pesan sekali saja, walau datang lagi lewat riwayat setelah menyambung ulang. */
-function logMessage({ key, name, color: hue, at, text }) {
-  if (key <= lastMessage) return;
-  lastMessage = key;
-  addLog({ name, color: hue, at }, text);
+function logMessage(message) {
+  if (message.key > lastMessage) {
+    lastMessage = message.key;
+    addLog({ name: message.name, color: message.color, at: message.at }, message.text, message);
+  }
+  setReactions(message.key, message.reactions);
 }
 
 socket.on('chat', (message) => {
   const p = players.get(message.id);
   const now = performance.now();
   if (p) {
-    p.bubble = { text: message.text, at: now, until: now + 4000 + message.text.length * 60 };
+    const text = message.reply ? `@${message.reply.name} ${message.text}` : message.text;
+    p.bubble = { text, at: now, until: now + 4000 + message.text.length * 60 };
     p.typingUntil = 0;
   }
   logMessage(message);
+  if (message.id !== session?.id && (document.hidden || !document.hasFocus())) {
+    setMissed(missed + 1);
+    if ($('pingBtn').getAttribute('aria-pressed') === 'true') ping();
+  }
 });
+socket.on('reactions', ({ key, reactions }) => setReactions(key, reactions));
+
+/* Pesan yang datang saat tab tidak dilihat, ditampilkan di judul tab */
+const TITLE = document.title;
+let missed = 0;
+function setMissed(n) {
+  missed = n;
+  document.title = n ? `(${n}) ${TITLE}` : TITLE;
+}
+window.addEventListener('focus', () => setMissed(0));
+document.addEventListener('visibilitychange', () => !document.hidden && setMissed(0));
 
 socket.on('typing', ({ id }) => {
   const p = players.get(id);
@@ -371,10 +412,12 @@ socket.on('cat', (info) => {
 function setMusicInfo(info) {
   track = info ? info.track : null;
   playTrack(info);
+  renderTracks();
 }
 socket.on('music', ({ music, by }) => {
   setMusicInfo(music);
-  const text = music ? `${by} memutar "${TRACKS[music.track]}".` : `${by} mematikan musik.`;
+  if (!by) return addLog(null, `Lagu berikutnya: "${TRACKS[music.track].title}".`);
+  const text = music ? `${by} memutar "${TRACKS[music.track].title}".` : `${by} mematikan musik.`;
   toast(text);
   addLog(null, text);
 });
@@ -430,6 +473,7 @@ socket.on('pet_cat', ({ id, spot, roll }) => {
   purr(roll);
 });
 
+socket.on('kicked', ({ minutes }) => leaveRoom(`Kamu dikeluarkan lewat voting. Kamu bisa masuk lagi ${minutes} menit lagi.`));
 socket.on('replaced', () => leaveRoom('Sesi ini dibuka di tab lain.'));
 
 socket.on('disconnect', (reason) => {
@@ -561,7 +605,8 @@ function arriveAtVinyl(p) {
   targetVinyl = false;
   p.dir = PLAYER_SPOT.dir;
   sendMove(p, performance.now());
-  send('music', {});
+  renderTracks();
+  openDialog('vinylDialog');
 }
 
 function goPet() {
@@ -716,22 +761,52 @@ $('room').addEventListener('click', (e) => {
   else walkTo(pos.x, pos.y);
 });
 
+let hover = null; // benda di bawah kursor, diberi label di layar
+function setHover(spot) {
+  hover = spot;
+  $('room').style.cursor = spot ? 'pointer' : 'default';
+  $('room').dataset.spot = spot?.label ?? '';
+}
 $('room').addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse') return;
   const pos = scene.toWorld(e.offsetX, e.offsetY);
-  const spot = session && hotspotAt(pos.x, pos.y);
-  $('room').style.cursor = spot ? 'pointer' : 'default';
-  $('room').title = spot ? spot.label : '';
+  setHover(session ? hotspotAt(pos.x, pos.y) : null);
 });
+$('room').addEventListener('pointerleave', () => setHover(null));
+
+/** Label yang tampil sekarang: semuanya saat panduan dibuka, atau hanya benda di bawah kursor. */
+function hintsNow(now) {
+  if (!session) return [];
+  if (now < guideUntil) return GUIDE;
+  if (!hover || (hover.seat && me()?.seat === hover.seat)) return [];
+  const sitter = hover.seat && sitterOf(hover.seat);
+  return [sitter ? { ...hover, label: `Dipakai ${sitter.name}` } : hover];
+}
 
 /* ---------- Dock: duduk, emote, status, chat ---------- */
 
 for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = iconSvg(el.dataset.icon);
 
-function toggleEmotes(open) {
-  $('emotes').hidden = !open;
-  $('emoteBtn').setAttribute('aria-expanded', open);
+/** Menu kecil yang dibuka tombol; tertutup saat mengetuk di luar atau menekan Escape. */
+function popover(button, menu) {
+  const toggle = (open) => {
+    menu.hidden = !open;
+    button.setAttribute('aria-expanded', open);
+  };
+  button.addEventListener('click', () => toggle(menu.hidden));
+  document.addEventListener('pointerdown', (e) => {
+    if (!menu.hidden && !menu.contains(e.target) && !button.contains(e.target)) toggle(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || menu.hidden) return;
+    toggle(false);
+    button.focus();
+  });
+  return toggle;
 }
+const toggleEmotes = popover($('emoteBtn'), $('emotes'));
+popover($('audioBtn'), $('audioMenu'));
+
 for (const type of EMOTES) {
   const b = document.createElement('button');
   b.innerHTML = iconSvg(type);
@@ -742,27 +817,12 @@ for (const type of EMOTES) {
   });
   $('emotes').append(b);
 }
-$('emoteBtn').addEventListener('click', () => toggleEmotes($('emotes').hidden));
-// Tutup daftar saat mengetuk di luar atau menekan Escape
-document.addEventListener('pointerdown', (e) => {
-  if (!$('emotes').hidden && !e.target.closest('#emotes, #emoteBtn')) toggleEmotes(false);
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || $('emotes').hidden) return;
-  toggleEmotes(false);
-  $('emoteBtn').focus();
-});
 
 for (const [value, label] of Object.entries(STATUSES)) $('status').add(new Option(label, value));
 $('status').value = 'sapa';
 $('status').addEventListener('change', () => {
   send('status', { status: $('status').value });
   $('status').blur();
-});
-
-$('seatBtn').addEventListener('click', () => {
-  if (me()?.seat) standUp();
-  else goNearestSeat();
 });
 
 $('dropBtn').addEventListener('click', () => me()?.item && goItem(me().item));
@@ -779,18 +839,19 @@ for (const chord of CHORDS) {
 }
 
 function updateDock() {
-  const seated = Boolean(me()?.seat);
-  $('seatBtn').textContent = seated ? 'Berdiri' : 'Duduk';
-  $('seatBtn').classList.toggle('up', seated);
-  $('gameBtn').hidden = SEATS[me()?.seat]?.kind !== 'chair';
+  renderPeople();
   const item = me()?.item;
-  $('held').hidden = !item;
+  const atTable = SEATS[me()?.seat]?.kind === 'chair';
+  $('gameBtn').hidden = !atTable;
+  $('dropBtn').hidden = !item;
+  $('held').hidden = !item && !atTable;
   $('chords').hidden = item !== 'guitar';
   $('sipBtn').hidden = item !== 'coffee';
   if (item) $('dropBtn').textContent = `Taruh ${ITEMS[item].label}`;
   $('sendBtn').disabled = !socket.connected;
   $('chatInput').placeholder = socket.connected ? 'Tulis pesan…' : 'Menunggu koneksi…';
   $('headcount').textContent = `${players.size}/${MAX_PLAYERS}`;
+  $('headcount').setAttribute('aria-label', `${players.size} orang di sini, lihat daftarnya`);
 }
 
 let typingSent = 0;
@@ -808,8 +869,12 @@ $('chatForm').addEventListener('submit', (e) => {
   if (!text || !socket.connected) return;
   input.value = '';
   typingSent = 0;
-  send('chat', { text }, (ok) => {
-    if (!ok && !input.value) input.value = text;
+  const source = replyTo;
+  setReply(null);
+  send('chat', { text, replyTo: source?.key }, (ok) => {
+    if (ok || input.value) return;
+    input.value = text;
+    setReply(source);
   });
 });
 
@@ -822,7 +887,67 @@ function setUnread(n) {
   else delete $('logBtn').dataset.unread;
 }
 
-function addLog(author, text) {
+const button = (icon, label, onClick, text = '') => {
+  const b = document.createElement('button');
+  b.innerHTML = iconSvg(icon);
+  b.append(text);
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.addEventListener('click', onClick);
+  return b;
+};
+
+/** Tombol "..." di samping pesan: membuka pilihan balas & reaksi. */
+function addTools(li, message) {
+  const more = button('more', `Balas atau beri reaksi ke ${message.name}`, () => {
+    const open = li.querySelector('.tools');
+    closeTools();
+    if (open) return;
+    const tools = document.createElement('div');
+    tools.className = 'tools';
+    tools.append(
+      button('reply', `Balas ${message.name}`, () => { closeTools(); setReply(message); $('chatInput').focus(); }, 'Balas'),
+      ...REACTIONS.map((type) => button(type, EMOTE_LABELS[type], () => { closeTools(); send('react', { key: message.key, type }); })),
+    );
+    li.querySelector('.reactions').before(tools);
+    more.setAttribute('aria-expanded', true);
+    tools.scrollIntoView({ block: 'nearest' });
+  });
+  more.className = 'more';
+  more.setAttribute('aria-expanded', false);
+  const reactions = document.createElement('div');
+  reactions.className = 'reactions';
+  li.dataset.key = message.key;
+  li.append(reactions, more);
+}
+function closeTools() {
+  for (const el of document.querySelectorAll('#log .tools')) el.remove();
+  for (const el of document.querySelectorAll('#log .more')) el.setAttribute('aria-expanded', false);
+}
+
+function setReactions(key, reactions) {
+  const box = document.querySelector(`#log li[data-key="${key}"] .reactions`);
+  if (!box) return;
+  const log = $('log');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  box.replaceChildren(...Object.entries(reactions).map(([type, people]) => {
+    const label = `${EMOTE_LABELS[type]}: ${people.map((p) => p.name).join(', ')}`;
+    const chip = button(type, label, () => send('react', { key, type }), people.length);
+    chip.setAttribute('aria-pressed', people.some((p) => p.id === session?.id));
+    return chip;
+  }));
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+let replyTo = null; // pesan yang sedang dibalas
+function setReply(message) {
+  replyTo = message;
+  $('replyBar').hidden = !message;
+  if (message) $('replyText').textContent = `Membalas ${message.name}: ${message.text}`;
+}
+$('replyCancel').addEventListener('click', () => setReply(null));
+
+function addLog(author, text, message = null) {
   const li = document.createElement('li');
   if (author) {
     const name = document.createElement('b');
@@ -832,7 +957,14 @@ function addLog(author, text) {
     time.textContent = new Date(author.at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
     const body = document.createElement('p');
     body.textContent = text;
-    li.append(name, time, body);
+    li.append(name, time);
+    if (message?.reply) {
+      const quote = document.createElement('blockquote');
+      quote.textContent = `${message.reply.name}: ${message.reply.text}`;
+      li.append(quote);
+    }
+    li.append(body);
+    if (message) addTools(li, message);
     if ($('logPanel').hidden) setUnread(unread + 1);
   } else {
     li.className = 'system';
@@ -864,7 +996,7 @@ function openDialog(id) {
   if (!$(id).open) $(id).showModal();
 }
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
-for (const id of ['gameDialog', 'paintDialog']) {
+for (const id of ['gameDialog', 'paintDialog', 'vinylDialog', 'peopleDialog']) {
   $(id).addEventListener('pointerdown', (e) => e.target === $(id) && $(id).close());
 }
 
@@ -888,6 +1020,86 @@ function confirmTwice(button, question, action) {
     button.textContent = question;
     timeout = setTimeout(reset, 3000);
   });
+}
+
+/* ---------- Daftar orang & voting ---------- */
+
+$('headcount').addEventListener('click', () => {
+  openDialog('peopleDialog');
+  renderPeople();
+});
+
+function renderPeople() {
+  if (!$('peopleDialog').open || $('peopleList').querySelector('.sure')) return; // jangan ganggu yang sedang konfirmasi
+  $('peopleList').replaceChildren(...[...players.values()].map((p) => {
+    const li = document.createElement('li');
+    const dot = document.createElement('i');
+    dot.style.setProperty('--c', p.color);
+    const name = document.createElement('p');
+    const status = document.createElement('small');
+    status.textContent = STATUSES[p.status];
+    name.append(p.id === session?.id ? `${p.name} (kamu)` : p.name, status);
+    li.append(dot, name);
+    if (p.id !== session?.id && players.size >= VOTE_MIN_PLAYERS && !vote) {
+      const b = document.createElement('button');
+      b.className = 'soft';
+      b.textContent = 'Voting keluar';
+      confirmTwice(b, 'Mulai voting?', () => {
+        send('start_vote', { id: p.id });
+        $('peopleDialog').close();
+      });
+      li.append(b);
+    }
+    return li;
+  }));
+}
+
+function setVote(info) {
+  vote = info && { ...info, endsAt: performance.now() + info.remaining };
+  $('vote').hidden = !vote;
+  $('voteButtons').hidden = !vote?.canVote;
+  clearInterval(voteTick);
+  if (vote) {
+    voteTick = setInterval(renderVote, 1000);
+    renderVote();
+  }
+  renderPeople();
+}
+function renderVote() {
+  const who = vote.aboutMe ? 'kamu' : vote.name;
+  const left = Math.max(0, Math.ceil((vote.endsAt - performance.now()) / 1000));
+  $('voteText').textContent = `${vote.by} mengusulkan ${who} dikeluarkan. Setuju ${vote.yes} dari ${vote.need} yang dibutuhkan, sisa ${left} detik.`;
+}
+$('voteYes').addEventListener('click', () => send('cast_vote', { agree: true }));
+$('voteNo').addEventListener('click', () => send('cast_vote', { agree: false }));
+socket.on('vote', ({ vote: info, result }) => {
+  if (!session) return;
+  setVote(info);
+  if (!result) return;
+  const text = result.passed ? `${result.name} dikeluarkan lewat voting.` : `Voting selesai: ${result.name} tetap di sini.`;
+  toast(text);
+  addLog(null, text);
+});
+
+/* ---------- Daftar lagu ---------- */
+
+const trackButtons = TRACKS.map(({ title, mood }, i) => {
+  const b = document.createElement('button');
+  const name = document.createElement('b');
+  name.textContent = title;
+  const info = document.createElement('span');
+  info.textContent = mood;
+  b.append(name, info);
+  b.addEventListener('click', () => send('music', { track: i }));
+  $('trackList').append(b);
+  return b;
+});
+$('musicStop').addEventListener('click', () => send('music', { track: null }));
+
+function renderTracks() {
+  trackButtons.forEach((b, i) => b.setAttribute('aria-pressed', i === track));
+  $('musicStop').disabled = track === null;
+  $('vinylMuted').hidden = $('musicBtn').getAttribute('aria-pressed') === 'true';
 }
 
 /* ---------- Tic-tac-toe ---------- */
@@ -1140,6 +1352,8 @@ toggleButton('soundBtn', (on) => {
   store.set('localStorage', 'ir-sound', on ? '1' : '0');
 });
 if (store.get('localStorage', 'ir-sound') === '0') $('soundBtn').click();
+toggleButton('pingBtn', (on) => store.set('localStorage', 'ir-ping', on ? '1' : '0'));
+if (store.get('localStorage', 'ir-ping') === '0') $('pingBtn').click();
 document.addEventListener('pointerdown', wakeAudio);
 document.addEventListener('visibilitychange', () => !document.hidden && wakeAudio());
 
@@ -1171,6 +1385,7 @@ function measure() {
   document.documentElement.style.setProperty('--app-h', `${h}px`);
   document.documentElement.style.setProperty('--app-top', `${vv && !zoomed ? vv.offsetTop : 0}px`);
   scene.view.bottomInset = $('hud').hidden ? 0 : $('dock').offsetHeight;
+  document.documentElement.style.setProperty('--dock-h', `${$('dock').offsetHeight}px`);
   scene.resize(window.innerWidth, h);
 }
 window.addEventListener('resize', measure);
@@ -1215,6 +1430,7 @@ function frame(now) {
     timer: timer && { phase: timer.phase, progress: 1 - Math.max(0, timer.endsAt - now) / timer.total },
     dimTarget: DIM_LEVELS[dimIndex].value,
     target: path.at(-1) ?? null,
+    hints: hintsNow(now),
     focus,
   }, dt, now);
 

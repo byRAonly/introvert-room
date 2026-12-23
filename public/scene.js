@@ -27,7 +27,7 @@ const SEAT_LABEL = { chair: 'Duduk di meja', sofa: 'Duduk di sofa', stool: 'Dudu
 /** Area yang bisa diklik (koordinat dunia); yang lebih atas didahulukan. */
 export const HOTSPOTS = [
   { type: 'cat', label: 'Elus kucing', x: 0, y: 0, w: 150, h: 95 }, // posisinya mengikuti kucing
-  { type: 'vinyl', label: 'Putar / ganti lagu', x: VINYL.x - 72, y: VINYL.y - 86, w: 144, h: 92 },
+  { type: 'vinyl', label: 'Pilih lagu', x: VINYL.x - 72, y: VINYL.y - 86, w: 144, h: 92 },
   { type: 'easel', label: 'Papan gambar bersama', x: EASEL.x - 50, y: EASEL.y - 122, w: 100, h: 126 },
   { type: 'board', label: 'Papan catatan', x: BOARD.x - 8, y: BOARD.y - 8, w: BOARD.w + 16, h: BOARD.h + 16 },
   { type: 'clock', label: 'Timer fokus bersama', x: CLOCK.x - 30, y: CLOCK.y - 30, w: 60, h: 60 },
@@ -40,6 +40,9 @@ export const HOTSPOTS = [
   }),
   { type: 'table', label: 'Duduk di meja', x: 625, y: 440, w: 150, h: 145 },
 ];
+
+/** Benda yang diberi label saat tombol bantuan ditekan; tempat duduk sejenis cukup satu label. */
+export const GUIDE = HOTSPOTS.filter((h) => !h.seat || ['sofa1', 'stool1', 'bean2'].includes(h.seat));
 
 export const hotspotAt = (x, y) =>
   HOTSPOTS.find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) ?? null;
@@ -1085,6 +1088,23 @@ function wrap(c, text, maxWidth, maxLines) {
   return lines;
 }
 
+/** Label benda yang bisa diklik; digeser supaya tetap di dalam layar dan di bawah tombol atas. */
+function drawHint(c, h, k, min, max) {
+  if (h.x + h.w < min.x || h.x > max.x) return;
+  c.save();
+  c.font = `700 13px ${FONT}`;
+  const w = c.measureText(h.label).width + 22;
+  const half = (w / 2) * k;
+  c.translate(Math.max(min.x + half, Math.min(max.x - half, h.x + h.w / 2)), Math.max(min.y + 13 * k, h.y - 4));
+  c.scale(k, k);
+  box(c, -w / 2, -13, w, 26, 9, '#ffc877');
+  c.fillStyle = '#3a2314';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText(h.label, 0, 1);
+  c.restore();
+}
+
 const STATUS_DOT = { fokus: '#f0a35e', sapa: '#8fd08c', rebahan: '#9db4f0' };
 
 function drawLabels(c, p, now, k) {
@@ -1521,6 +1541,9 @@ export function createScene(canvas) {
     drawHearts(dt);
     const labelScale = Math.min(1.25, Math.max(1, 1 / view.scale));
     for (const p of [...s.players].sort((a, b) => a.y - b.y)) drawLabels(c, p, now, labelScale);
+    const min = toWorld(6, view.w <= 700 ? 112 : 64); // baris tombol atas
+    const max = toWorld(view.w - 6, view.h);
+    for (const h of s.hints) drawHint(c, h, labelScale, min, max);
   }
 
   function petCat(now, roll) {

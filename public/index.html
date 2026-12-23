@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#1a1220">
   <meta name="description" content="Ruang virtual malam hujan untuk nongkrong pelan-pelan, sampai 10 orang.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Introvert Room">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="app.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
   <title>Introvert Room</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232a1d30'/%3E%3Cpath d='M11 6h10l5 11H6z' fill='%23ffc877'/%3E%3Cpath d='M16 17v8M11 26h10' stroke='%23fff3df' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
@@ -63,20 +69,25 @@
             <span id="roomCode"></span><i data-icon="link"></i>
         </button>
         <div class="top-info">
-          <label class="pill status">
-            <span class="sr">Status kehadiran</span>
-            <span id="headcount" title="Jumlah orang di ruangan"></span>
-            <select id="status"></select>
-          </label>
+          <div class="pill status">
+            <button id="headcount" title="Siapa saja di sini"></button>
+            <select id="status" aria-label="Status kehadiran"></select>
+          </div>
           <button id="timerBtn" class="pill" title="Timer fokus bersama"><i data-icon="timer"></i><span id="timerText">Timer</span></button>
         </div>
         <div class="top-right">
-          <button id="rainBtn" class="icon" data-icon="rain" title="Suara hujan" aria-label="Suara hujan" aria-pressed="false"></button>
-          <button id="musicBtn" class="icon" data-icon="music" title="Dengar musik ruangan" aria-label="Dengar musik ruangan" aria-pressed="true"></button>
-          <button id="soundBtn" class="icon" data-icon="sound" title="Efek suara (gitar, kucing, bel)" aria-label="Efek suara" aria-pressed="true"></button>
+          <button id="helpBtn" class="icon" data-icon="help" title="Apa saja yang bisa diklik?" aria-label="Tunjukkan benda yang bisa diklik"></button>
+          <button id="audioBtn" class="icon" data-icon="sound" title="Suara" aria-label="Pengaturan suara" aria-expanded="false" aria-controls="audioMenu"></button>
           <button id="dimBtn" class="icon" data-icon="lamp" title="Lampu ruangan"></button>
           <button id="notesBtn" class="icon" data-icon="note" title="Papan catatan" aria-label="Papan catatan"></button>
           <button id="leaveBtn" class="icon" data-icon="exit" title="Keluar ruangan" aria-label="Keluar ruangan"></button>
+          <div id="audioMenu" class="menu" role="group" aria-label="Suara di perangkat ini" hidden>
+            <p>Hanya di perangkatmu</p>
+            <button id="rainBtn" aria-pressed="false"><i data-icon="rain"></i>Suara hujan</button>
+            <button id="musicBtn" aria-pressed="true"><i data-icon="music"></i>Musik ruangan</button>
+            <button id="soundBtn" aria-pressed="true"><i data-icon="sound"></i>Gitar, kucing, bel</button>
+            <button id="pingBtn" aria-pressed="true"><i data-icon="chat"></i>Bunyi pesan baru</button>
+          </div>
         </div>
       </div>
 
@@ -89,20 +100,29 @@
       </section>
 
       <div class="dock" id="dock">
-        <div class="held" id="held" hidden>
-          <button id="dropBtn" class="pill"></button>
-          <button id="sipBtn" class="seat" hidden>Seruput kopi</button>
-          <div id="chords" role="group" aria-label="Petik gitar" hidden></div>
+        <div id="vote" role="alert" hidden>
+          <p id="voteText"></p>
+          <div id="voteButtons">
+            <button id="voteYes" class="pill">Keluarkan</button>
+            <button id="voteNo" class="pill">Jangan</button>
+          </div>
         </div>
-        <div class="actions">
-          <button id="seatBtn" class="seat">Duduk</button>
+        <div class="held" id="held" hidden>
+          <button id="dropBtn" class="pill" hidden></button>
+          <button id="sipBtn" class="act" hidden>Seruput kopi</button>
+          <div id="chords" role="group" aria-label="Petik gitar" hidden></div>
           <button id="gameBtn" class="pill" hidden>Tic-tac-toe</button>
-          <button id="emoteBtn" class="icon" data-icon="smile" title="Emote" aria-label="Emote" aria-expanded="false" aria-controls="emotes"></button>
-          <div id="emotes" role="group" aria-label="Pilih emote" hidden></div>
+        </div>
+        <div id="emotes" class="menu" role="group" aria-label="Pilih emote" hidden></div>
+        <div id="replyBar" hidden>
+          <i data-icon="reply"></i>
+          <p id="replyText"></p>
+          <button id="replyCancel" class="icon plain" data-icon="close" aria-label="Batal membalas"></button>
         </div>
         <form id="chatForm" autocomplete="off">
           <button type="button" id="logBtn" class="icon" data-icon="chat" aria-label="Buka log chat" aria-expanded="false"></button>
           <input id="chatInput" maxlength="240" enterkeyhint="send" aria-label="Pesan">
+          <button type="button" id="emoteBtn" class="icon" data-icon="smile" title="Emote" aria-label="Emote" aria-expanded="false" aria-controls="emotes"></button>
           <button id="sendBtn" class="icon send" data-icon="send" aria-label="Kirim pesan"></button>
         </form>
       </div>
@@ -148,6 +168,27 @@
     <div id="gameBoard"></div>
     <p id="gameStatus" role="status"></p>
     <button id="gameAgain" class="primary" hidden>Main lagi</button>
+  </dialog>
+
+  <dialog id="peopleDialog" aria-labelledby="peopleTitle">
+    <header>
+      <h2 id="peopleTitle">Di ruangan ini</h2>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup daftar orang"></button>
+    </header>
+    <ul id="peopleList"></ul>
+    <p class="hint">Seseorang dikeluarkan selama 15 menit kalau lebih dari separuh orang lainnya setuju. Butuh minimal 3 orang di ruangan.</p>
+  </dialog>
+
+  <dialog id="vinylDialog" aria-labelledby="vinylTitle">
+    <header>
+      <h2 id="vinylTitle">Putar lagu</h2>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup daftar lagu"></button>
+    </header>
+    <p class="hint">Terdengar oleh semua orang di ruangan.</p>
+    <p id="vinylMuted" hidden>Musik di perangkatmu sedang dimatikan. Nyalakan lewat tombol suara di kanan atas.</p>
+    <p class="hint">Setelah beberapa menit, lanjut sendiri ke lagu berikutnya.</p>
+    <div id="trackList" role="group" aria-label="Pilih lagu"></div>
+    <button id="musicStop" class="soft">Matikan musik</button>
   </dialog>
 
   <dialog id="paintDialog" aria-labelledby="paintTitle">

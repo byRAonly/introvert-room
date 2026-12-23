@@ -3,7 +3,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
-COPY server.js ./
+COPY server.js kata-kasar.js ./
 COPY public ./public
 RUN mkdir data && chown node:node data
 USER node

@@ -74,6 +74,33 @@ export function setRain(on) {
 
 /* ---------- Lo-fi: piringan hitam bersama ---------- */
 
+// Akor ditulis dalam kunci C; tiap lagu menggesernya dengan `key`. `out` = ada nada di luar tangga nada C.
+const CHORD_SHAPES = {
+  C: { bass: 36, notes: [52, 55, 59, 64] },
+  Dm: { bass: 38, notes: [53, 57, 60, 64] },
+  Em: { bass: 40, notes: [55, 59, 62, 67] },
+  F: { bass: 41, notes: [53, 57, 60, 64] },
+  G: { bass: 43, notes: [53, 57, 59, 64] },
+  Am: { bass: 33, notes: [55, 60, 64, 67] },
+  A7: { bass: 33, notes: [55, 61, 64, 67], out: true },
+  E7: { bass: 40, notes: [56, 59, 62, 64], out: true },
+  Fm: { bass: 41, notes: [56, 60, 62, 65], out: true },
+};
+const PENTATONIC = [72, 74, 76, 79, 81];
+
+function song(feel, bpm, key, chords) {
+  return {
+    feel, bpm,
+    melody: PENTATONIC.map((n) => n + key),
+    chords: chords.split(' ').map((name) => {
+      const { bass, notes, out } = CHORD_SHAPES[name];
+      const shifted = notes.map((n) => n + key);
+      const high = shifted.map((n) => n + 12);
+      return { bass: bass + key, notes: shifted, melody: out ? high : [...high, ...PENTATONIC.map((n) => n + key)] };
+    }),
+  };
+}
+
 // Urutannya sama dengan TRACKS di world.js
 const SONGS = [
   { bpm: 72, melody: [72, 74, 76, 79, 81], chords: [
@@ -88,12 +115,22 @@ const SONGS = [
     { bass: 33, notes: [55, 59, 60, 64] }, { bass: 41, notes: [53, 57, 60, 64] },
     { bass: 36, notes: [52, 55, 59, 64] }, { bass: 43, notes: [50, 55, 59, 64] },
   ] },
+  song('box', 76, 2, 'C Em F G Am Em F G'),
+  song('waltz', 100, 5, 'C Am Dm G C A7 Dm G'),
+  song('guitar', 78, 0, 'C G Am F C G F F'),
+  song('synth', 92, -3, 'Am F C G Am F Dm E7'),
+  song('bossa', 112, 3, 'C A7 Dm G Em A7 Dm G'),
+  song('ambient', 54, -2, 'F Em Dm C F Fm C C'),
+  song('jazz', 98, -2, 'Dm G C A7 Dm G C C'),
+  song('lofi', 66, 3, 'F Em Am C F Fm C A7'),
+  song('guitar', 62, -3, 'Am F C G Am F Dm E7'),
 ];
 
 let music = null; // { out, tone, wobble, song, startedAt, beat, timer }
 let musicAudible = true;
 
-function buildMusic(song, elapsed) {
+function buildMusic(track, elapsed) {
+  const song = SONGS[track];
   const out = gainNode(0, ctx.destination);
   const tone = filterNode('lowpass', 1900, out);
   // Goyangan pitch lambat ala pita kaset
@@ -103,19 +140,19 @@ function buildMusic(song, elapsed) {
   wobble.gain.value = 7;
   lfo.connect(wobble);
   lfo.start();
-  return { out, tone, wobble, lfo, song, startedAt: performance.now() - elapsed, beat: 0 };
+  return { out, tone, wobble, lfo, song, track, startedAt: performance.now() - elapsed, beat: 0 };
 }
 
 /** Acak yang sama untuk semua orang, supaya melodinya terdengar sama di tiap perangkat. */
-function beatRandom(beat) {
-  let s = beat * 7919 + 17;
+function beatRandom(beat, track) {
+  let s = beat * 7919 + track * 104729 + 17;
   return () => {
     s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x6d2b79f5;
     return ((s ^ (s >>> 13)) >>> 0) / 4294967296;
   };
 }
 
-function note(midi, at, length, level, type = 'triangle') {
+function note(midi, at, length, level, type = 'triangle', attack = 0.025) {
   const { wobble } = music;
   const osc = ctx.createOscillator();
   osc.type = type;
@@ -123,7 +160,7 @@ function note(midi, at, length, level, type = 'triangle') {
   wobble.connect(osc.detune);
   const g = gainNode(0, music.tone);
   g.gain.setValueAtTime(0, at);
-  g.gain.linearRampToValueAtTime(level, at + 0.025);
+  g.gain.linearRampToValueAtTime(level, at + attack);
   g.gain.exponentialRampToValueAtTime(0.0006, at + length);
   osc.connect(g);
   osc.start(at);
@@ -158,27 +195,162 @@ function brush(at, length, level, frequency) {
   src.onended = () => g.disconnect();
 }
 
-function scheduleBeat(at) {
-  const { song, beat } = music;
-  const length = 60 / song.bpm;
-  const random = beatRandom(beat);
-  const inBar = beat % 4;
-  const chord = song.chords[Math.floor(beat / 4) % song.chords.length];
-  if (inBar === 0) {
-    chord.notes.forEach((n, i) => note(n, at + i * 0.028, length * 3.8, 0.085));
-    note(chord.bass, at, length * 2.4, 0.2, 'sine');
+/** Senar gitar yang dipetik. */
+function pluck(midi, at, level) {
+  const src = ctx.createBufferSource();
+  src.buffer = stringBuffer(midi);
+  const g = gainNode(level, music.tone);
+  src.connect(g);
+  src.start(at);
+  src.onended = () => g.disconnect();
+}
+
+/** Melodi jarang-jarang; `play(nada, waktu)`. `off` = letak ketukan "dan" (0,5 lurus; lebih = swing). */
+function melody({ at, length, random, chord, song: { melody: scale } }, chance, off, play) {
+  if (random() >= chance) return;
+  const from = chord.melody ?? scale;
+  const n = from[Math.floor(random() * from.length)];
+  play(n, at + (random() < 0.5 ? 0 : length * off));
+}
+
+// Gaya main. Tiap fungsi menjadwalkan satu ketukan.
+const FEELS = {
+  lofi(b) {
+    const { at, length, inBar, chord } = b;
+    if (inBar === 0) {
+      chord.notes.forEach((n, i) => note(n, at + i * 0.028, length * 3.8, 0.085));
+      note(chord.bass, at, length * 2.4, 0.2, 'sine');
+      kick(at);
+    }
+    if (inBar % 2) brush(at, 0.13, 0.045, 1700);
+    if (inBar === 2) {
+      chord.notes.slice(1).forEach((n) => note(n, at + length * 0.58, length * 1.3, 0.04));
+      kick(at + length * 0.58);
+    }
+    brush(at + length * 0.58, 0.04, 0.02, 7000);
+    melody(b, 0.42, 0.58, (n, t) => note(n, t, length * 1.9, 0.045, 'sine'));
+  },
+
+  box(b) {
+    const { at, length, inBar, chord } = b;
+    if (inBar === 0) {
+      chord.notes.forEach((n) => note(n, at, length * 4, 0.05, 'triangle', 0.3));
+      note(chord.bass + 12, at, length * 3.5, 0.16, 'sine');
+    }
+    // Arpeggio naik-turun, dengan nada atas tipis supaya berdenting
+    const order = [0, 1, 2, 3, 2, 3, 1, 2];
+    [0, 1].forEach((half) => {
+      const n = chord.notes[order[inBar * 2 + half]] + 12;
+      const t = at + half * length * 0.5;
+      note(n, t, length * 1.6, 0.075, 'sine', 0.004);
+      note(n + 12, t, length * 0.7, 0.02, 'sine', 0.004);
+    });
+    melody(b, 0.3, 0.5, (n, t) => note(n + 12, t, length * 2.2, 0.035, 'sine', 0.004));
+  },
+
+  waltz(b) {
+    const { at, length, inBar, chord } = b;
+    if (inBar === 0) {
+      note(chord.bass, at, length * 2.2, 0.22, 'sine');
+      kick(at);
+    } else {
+      chord.notes.forEach((n, i) => note(n, at + i * 0.012, length * 1.1, 0.07));
+      brush(at, 0.09, 0.03, 2400);
+    }
+    melody(b, inBar === 0 ? 0.8 : 0.4, 0.5, (n, t) => note(n, t, length * 1.8, 0.055, 'sine'));
+  },
+
+  guitar(b) {
+    const { at, length, inBar, chord } = b;
+    if (inBar === 0) pluck(chord.bass + 12, at, 0.42);
+    if (inBar === 2) pluck(chord.bass + 12, at, 0.32);
+    // Pola petikan jari: senar tengah dan atas bergantian
+    const order = [null, 1, 2, 3, 0, 2, 3, 1];
+    [0, 1].forEach((half) => {
+      const string = order[inBar * 2 + half];
+      if (string !== null) pluck(chord.notes[string], at + half * length * 0.52, half ? 0.2 : 0.26);
+    });
+    melody(b, 0.22, 0.52, (n, t) => note(n, t, length * 2.4, 0.04, 'sine', 0.05));
+  },
+
+  synth(b) {
+    const { at, length, inBar, chord } = b;
+    if (inBar === 0) chord.notes.forEach((n) => note(n, at, length * 4.2, 0.06, 'triangle', 0.18));
+    note(chord.bass + 12, at, length * 0.45, 0.13);
+    note(chord.bass + 12, at + length * 0.5, length * 0.45, 0.1);
     kick(at);
-  }
-  if (inBar % 2) brush(at, 0.13, 0.045, 1700);
-  if (inBar === 2) {
-    chord.notes.slice(1).forEach((n) => note(n, at + length * 0.58, length * 1.3, 0.04));
-    kick(at + length * 0.58);
-  }
-  brush(at + length * 0.58, 0.04, 0.02, 7000);
-  if (random() < 0.42) {
-    const n = song.melody[Math.floor(random() * song.melody.length)];
-    note(n, at + (random() < 0.5 ? 0 : length * 0.58), length * 1.9, 0.045, 'sine');
-  }
+    if (inBar % 2) brush(at, 0.16, 0.05, 1500);
+    brush(at + length * 0.5, 0.05, 0.022, 7500);
+    melody(b, 0.45, 0.5, (n, t) => {
+      note(n, t, length * 1.2, 0.045);
+      note(n, t + length * 0.75, length, 0.016); // gema
+    });
+  },
+
+  bossa(b) {
+    const { at, length, inBar, chord } = b;
+    if (inBar % 2 === 0) {
+      note(chord.bass + (inBar ? 7 : 0), at, length * 1.3, 0.2, 'sine');
+      kick(at);
+    } else {
+      note(chord.bass + (inBar === 1 ? 7 : 0), at + length * 0.5, length * 0.5, 0.13, 'sine');
+    }
+    // Irama petikan khas bossa: 1, 2, 3-dan, 4-dan
+    const chop = { 0: 0, 1: 0, 2: 0.5, 3: 0.5 }[inBar] * length;
+    chord.notes.forEach((n) => pluck(n, at + chop, 0.13));
+    brush(at, 0.035, 0.02, 6800);
+    brush(at + length * 0.5, 0.035, 0.014, 6800);
+    if (inBar === 0 || inBar === 3) brush(at + (inBar ? length * 0.5 : 0), 0.03, 0.06, 2300);
+    melody(b, 0.4, 0.5, (n, t) => note(n, t, length * 1.7, 0.05, 'sine'));
+  },
+
+  ambient(b) {
+    const { at, length, inBar, chord } = b;
+    if (inBar === 0) {
+      chord.notes.forEach((n, i) => {
+        note(n, at + i * 0.15, length * 5.5, 0.08, 'triangle', length * 1.3);
+        note(n + 12, at + i * 0.15, length * 5, 0.018, 'sine', length * 1.8);
+      });
+      note(chord.bass + 12, at, length * 4.6, 0.15, 'sine', 0.5);
+    }
+    melody(b, 0.4, 0.5, (n, t) => {
+      note(n, t, length * 2.5, 0.05, 'sine', 0.06);
+      note(n, t + length * 0.75, length * 2, 0.02, 'sine', 0.06);
+      note(n, t + length * 1.5, length * 2, 0.009, 'sine', 0.06);
+    });
+  },
+
+  jazz(b) {
+    const { at, length, inBar, chord, next } = b;
+    // Bas berjalan: akar, kuint, oktaf, lalu setengah nada menuju akor berikutnya
+    const walk = [chord.bass, chord.bass + 7, chord.bass + 12, next.bass + (next.bass > chord.bass ? -1 : 1)];
+    note(walk[inBar], at, length * 0.95, 0.2, 'sine');
+    if (inBar === 0 || inBar === 2) {
+      const t = at + (inBar ? length * 0.64 : 0);
+      chord.notes.forEach((n) => note(n, t, length * 1.5, 0.06));
+    }
+    brush(at, 0.09, 0.024, 6200);
+    if (inBar % 2) {
+      brush(at, 0.14, 0.03, 1900);
+      brush(at + length * 0.64, 0.05, 0.018, 6200);
+    }
+    melody(b, 0.6, 0.64, (n, t) => note(n, t, length * 1.2, 0.05));
+  },
+};
+
+function scheduleBeat(at) {
+  const { song, track, beat } = music;
+  const feel = song.feel ?? 'lofi';
+  const meter = feel === 'waltz' ? 3 : 4;
+  const bar = Math.floor(beat / meter);
+  const length = 60 / song.bpm;
+  const random = beatRandom(beat, track);
+  FEELS[feel]({
+    at, length, random, song,
+    inBar: beat % meter,
+    chord: song.chords[bar % song.chords.length],
+    next: song.chords[(bar + 1) % song.chords.length],
+  });
   if (random() < 0.7) brush(at + random() * length, 0.008, 0.05, 3200); // kresek vinyl
 }
 
@@ -208,7 +380,7 @@ export function playTrack(info) {
   }
   if (!info) return;
   context();
-  music = buildMusic(SONGS[info.track], info.elapsed);
+  music = buildMusic(info.track, info.elapsed);
   fade(music.out, musicAudible ? 0.75 : 0, 1.5);
   tick();
   music.timer = setInterval(tick, 400);
@@ -268,15 +440,23 @@ export function playChord(name) {
 }
 
 export function chime() {
-  if (!effectsOn) return;
+  if (effectsOn) bell([76, 83], 0.32, 0.11);
+}
+
+/** Bunyi pelan untuk pesan baru saat tab tidak sedang dilihat. */
+export function ping() {
+  bell([79, 84], 0.09, 0.05);
+}
+
+function bell(notes, gap, level) {
   context();
-  [76, 83].forEach((midi, i) => {
-    const at = ctx.currentTime + 0.02 + i * 0.32;
+  notes.forEach((midi, i) => {
+    const at = ctx.currentTime + 0.02 + i * gap;
     const osc = ctx.createOscillator();
     osc.frequency.value = freq(midi);
     const g = gainNode(0, ctx.destination);
     g.gain.setValueAtTime(0, at);
-    g.gain.linearRampToValueAtTime(0.11, at + 0.01);
+    g.gain.linearRampToValueAtTime(level, at + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0005, at + 1.6);
     osc.connect(g);
     osc.start(at);

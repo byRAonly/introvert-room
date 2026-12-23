@@ -8,6 +8,7 @@ services:
       TRUST_PROXY: 1
       FOCUS_MINUTES: ${FOCUS_MINUTES:-25}
       BREAK_MINUTES: ${BREAK_MINUTES:-5}
+      SONG_MINUTES: ${SONG_MINUTES:-4}
       ROOM_PASSWORD: ${ROOM_PASSWORD:?Isi ROOM_PASSWORD di file .env}
     volumes:
       - room-data:/app/data # catatan tempel & gambar

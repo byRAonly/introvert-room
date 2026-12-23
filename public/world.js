@@ -86,9 +86,22 @@ export const STATUSES = {
 
 export const EMOTES = ['wave', 'coffee', 'heart', 'nod', 'sleepy', 'laugh', 'clap', 'shock', 'dance'];
 
-// Piringan hitam: tempat berdiri + judul lagu (nadanya di audio.js)
+// Piringan hitam: tempat berdiri + daftar lagu (nadanya di SONGS, audio.js, dengan urutan yang sama)
 export const PLAYER_SPOT = { x: 945, y: 378, dir: 'up' };
-export const TRACKS = ['Hujan di Kaca', 'Lampu Kota', 'Cangkir Terakhir'];
+export const TRACKS = [
+  { title: 'Hujan di Kaca', mood: 'Lo-fi santai' },
+  { title: 'Lampu Kota', mood: 'Lo-fi pelan' },
+  { title: 'Cangkir Terakhir', mood: 'Lo-fi hangat' },
+  { title: 'Tetes di Atap', mood: 'Kotak musik' },
+  { title: 'Kucing di Jendela', mood: 'Waltz ringan' },
+  { title: 'Sofa Hari Minggu', mood: 'Gitar petik' },
+  { title: 'Kereta Terakhir', mood: 'Synth malam' },
+  { title: 'Kopi Susu', mood: 'Bossa nova' },
+  { title: 'Bintang Redup', mood: 'Ambient, tanpa ketukan' },
+  { title: 'Buku Bekas', mood: 'Jazz kafe' },
+  { title: 'Selimut Wol', mood: 'Lo-fi mengantuk' },
+  { title: 'Sebelum Subuh', mood: 'Gitar sendu' },
+];
 
 // Papan gambar bersama
 export const PAINT = {
@@ -96,6 +109,12 @@ export const PAINT = {
   colors: ['#3a2630', '#c8453d', '#e0a03b', '#5f9a63', '#3f7fae', '#8d63ad', '#fff8ea'], // terakhir = penghapus
   sizes: [5, 12, 28],
 };
+
+// Reaksi untuk pesan di log chat (nama ikon di icons.js)
+export const REACTIONS = ['heart', 'laugh', 'clap', 'shock', 'nod'];
+
+/** Minimal orang di ruangan supaya bisa voting mengeluarkan seseorang. */
+export const VOTE_MIN_PLAYERS = 3;
 
 export const GENDERS = { l: 'Laki-laki', p: 'Perempuan' };
 

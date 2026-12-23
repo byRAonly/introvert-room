@@ -19,19 +19,21 @@ npm start        # http://localhost:3000
 | Aksi | Desktop | HP |
 | --- | --- | --- |
 | Jalan | WASD / panah / klik lantai | Tap lantai |
-| Duduk | Klik kursi, tombol Duduk, atau `E` | Tap kursi atau tombol Duduk |
-| Berdiri | Jalan, tombol Berdiri, atau `E` | Tap lantai atau tombol Berdiri |
+| Duduk | Klik kursi, atau `E` untuk yang terdekat | Tap kursi |
+| Berdiri | Klik lantai, jalan, atau `E` | Tap lantai |
 | Mulai / selesai mengetik | `Enter` / `Esc` | Tap kolom pesan / tap ruangan |
 | Elus kucing / buka papan catatan | Klik | Tap |
 | Ambil kopi, buku, atau gitar | Klik mesin kopi, rak buku, atau gitar | Tap |
 | Menyeruput kopi / memetik gitar | Tombol di atas kolom chat saat membawanya | Sama |
 | Mengembalikan barang | Tombol Taruh, atau klik tempat asalnya | Sama |
-| Putar musik untuk semua | Klik piringan hitam di bawah jendela; klik lagi = lagu berikutnya, lalu mati | Sama |
+| Putar musik untuk semua | Klik piringan hitam di bawah jendela, lalu pilih dari 12 lagu | Sama |
 | Papan gambar bersama | Klik papan gambar di kiri jendela | Sama |
+| Balas pesan / beri reaksi | Buka log chat, lalu tombol `…` di samping pesan | Sama |
+| Lihat siapa di sini / voting keluarkan orang | Klik jumlah orang (mis. `3/10`) | Sama |
 | Tic-tac-toe | Duduk berdua di meja tengah, lalu tombol Tic-tac-toe | Sama |
 | Timer fokus bersama | Klik jam dinding atau tombol Timer | Sama |
 
-Klik kucing: avatar berjalan mendekat, lalu mengelusnya. Elus 5 kali beruntun (boleh bergantian) supaya ia berguling. Efek suara (dengkur, gitar, bel timer) bisa dimatikan lewat tombol speaker.
+Klik kucing: avatar berjalan mendekat, lalu mengelusnya. Elus 5 kali beruntun (boleh bergantian) supaya ia berguling. Efek suara (dengkur, gitar, bel timer) bisa dimatikan lewat tombol suara. Tombol `?` menunjukkan semua benda yang bisa diklik.
 
 Timer fokus berjalan 25 menit fokus dan 5 menit istirahat, bergantian. Durasinya bisa diubah lewat `FOCUS_MINUTES` dan `BREAK_MINUTES`.
 
@@ -99,6 +101,10 @@ Memperbarui aplikasi: `git pull`, lalu `sudo docker compose up -d --build`. Meli
 - Catatan tempel dan gambar disimpan di `data/rooms.json` (di Docker: volume `room-data`), jadi tetap ada setelah restart. Ruangan yang 60 hari tidak dipakai dibersihkan.
 - 20 pesan chat terakhir disimpan di memory server untuk orang yang baru masuk, tidak pernah ditulis ke disk, dan hilang saat ruangan kosong.
 - Pemandangan jendela mengikuti jam perangkat, dan hujannya kadang reda. Untuk mencoba suasana lain, buka alamat dengan `?jam=17:45` atau `?hujan=0`.
+- Kata kasar di nama, chat, dan catatan diganti `***`. Daftarnya di `kata-kasar.js`; restart server setelah mengubahnya. Ejaan yang sengaja diakali dan gambar di papan tetap bisa lolos.
+- Voting mengeluarkan orang butuh minimal 3 orang dan persetujuan lebih dari separuh orang lainnya. Yang dikeluarkan tidak bisa masuk selama 15 menit dari perangkat atau IP yang sama; kalau IP-nya dipakai bersama orang lain di ruangan, hanya tab itu yang ditolak. Kalau ia terus kembali, ganti `ROOM_PASSWORD`.
+- Lagu pindah sendiri tiap 4 menit (`SONG_MINUTES`).
+- Untuk memasang di HP: buka lewat HTTPS, lalu pilih "Tambahkan ke layar utama" di menu browser.
 - Kucing pindah tempat rata-rata tiap 90 detik (`CAT_SECONDS`).
 - Jalankan satu instance saja. Beberapa instance butuh penyimpanan bersama (mis. Redis).
 - Dalam mode satu ruangan, siapa pun yang tahu alamat web dan kata sandinya bisa masuk. Salah kata sandi 10 kali memblokir IP itu selama 5 menit.

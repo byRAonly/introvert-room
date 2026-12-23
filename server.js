@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
 import {
-  CAT_SPEED, CAT_SPOTS, CHORDS, CODE_PATTERN, COLORS, EMOTES, GENDERS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, SEATS, SINGLE_ROOM, SIT_RANGE, SPAWNS, STATUSES, TRACKS, clampToFloor, findPath,
+  CAT_SPEED, CAT_SPOTS, CHORDS, CODE_PATTERN, COLORS, EMOTES, GENDERS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, REACTIONS, SEATS, SINGLE_ROOM, SIT_RANGE, SPAWNS, STATUSES, TRACKS, VOTE_MIN_PLAYERS, clampToFloor, findPath,
 } from './public/world.js';
+import { censor } from './kata-kasar.js';
 
 const CAT_COMBO = 5; // jumlah elusan beruntun sampai kucing berguling
 const CAT_COMBO_GAP = 3000; // ms
@@ -24,6 +25,11 @@ const minutes = (value, fallback) => (Number(value) > 0 ? Number(value) : fallba
 const TIMER_MS = { focus: minutes(process.env.FOCUS_MINUTES, 25), break: minutes(process.env.BREAK_MINUTES, 5) };
 const DATA_FILE = path.join(process.env.DATA_DIR || path.join(rootDir, 'data'), 'rooms.json');
 const CAT_SECONDS = Number(process.env.CAT_SECONDS) || 90; // jeda rata-rata kucing pindah tempat
+const SONG_MS = minutes(process.env.SONG_MINUTES, 4); // lalu pindah ke lagu berikutnya
+const KEEP_MESSAGES = 50; // pesan yang masih bisa dibalas & diberi reaksi
+const VOTE_MS = (Number(process.env.VOTE_SECONDS) || 45) * 1000;
+const VOTE_PAUSE = 3 * 60_000; // jeda sebelum orang yang sama bisa divoting lagi
+const BAN_MS = 15 * 60_000;
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 
 const app = express();
@@ -40,7 +46,7 @@ const io = new Server(server, {
 });
 
 /**
- * code -> { code, players: Map<socketId, Player>, saved, history, cat, timer, music, game }
+ * code -> { code, players: Map<socketId, Player>, saved, history, cat, timer, music, game, vote, spared }
  * `saved` (catatan & gambar) ditulis ke disk. Sisanya hanya di memory dan hilang saat room kosong,
  * termasuk `history`: beberapa pesan chat terakhir untuk orang yang baru masuk.
  */
@@ -95,7 +101,7 @@ const has = (obj, key) => typeof key === 'string' && Object.hasOwn(obj, key);
 function cleanText(value, max) {
   if (typeof value !== 'string') return '';
   const text = value.replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]+/gu, ' ').replace(/\s+/g, ' ').trim();
-  return Array.from(text).slice(0, max).join('').trim();
+  return censor(Array.from(text).slice(0, max).join('').trim());
 }
 
 const publicPlayer = ({ id, name, gender, color, status, seat, item, x, y, dir }) => ({
@@ -146,6 +152,8 @@ function removePlayer(socket) {
   if (room.players.size === 0) {
     clearTimeout(room.timer?.handle);
     clearTimeout(room.cat.handle);
+    clearTimeout(room.music?.handle);
+    clearTimeout(room.vote?.handle);
     rooms.delete(room.code);
     const { notes, strokes } = room.saved;
     if (!notes.length && !strokes.length) savedRooms.delete(room.code);
@@ -189,6 +197,77 @@ function moveCat(room) {
 /* ---------- Musik bersama ---------- */
 
 const musicInfo = ({ music }) => music && { track: music.track, elapsed: Date.now() - music.startedAt };
+
+/** `track` null = matikan. `by` null = lanjut otomatis dari lagu sebelumnya. */
+function startTrack(room, track, by = null) {
+  clearTimeout(room.music?.handle);
+  room.music = track === null ? null : {
+    track,
+    startedAt: Date.now(),
+    handle: setTimeout(() => startTrack(room, (track + 1) % TRACKS.length), SONG_MS),
+  };
+  io.to(room.code).emit('music', { music: musicInfo(room), by });
+}
+
+/* ---------- Pesan: balasan & reaksi ---------- */
+
+/** Pesan siap kirim. Reaksi disimpan per token (tetap satu orang setelah refresh), dikirim sebagai id & nama. */
+function publicMessage(room, { reactions, ...message }) {
+  const ids = new Map([...room.players.values()].map((p) => [p.token, p.id]));
+  return {
+    ...message,
+    reactions: Object.fromEntries(Object.entries(reactions)
+      .map(([type, people]) => [type, [...people].map(([token, name]) => ({ id: ids.get(token) ?? null, name }))])),
+  };
+}
+
+/* ---------- Voting mengeluarkan orang ---------- */
+
+let bans = []; // { code, token, ip, until }; ip null kalau dipakai bersama orang lain di ruangan
+const banFor = (code, token, ip) => {
+  bans = bans.filter((b) => b.until > Date.now());
+  return bans.find((b) => b.code === code && (b.token === token || b.ip === ip));
+};
+
+/** Pemilih dicatat saat voting dimulai, jadi membuka tab baru tidak menambah suara. */
+function voteInfo({ vote }, player) {
+  return vote && {
+    name: vote.name, by: vote.by, yes: vote.yes.size, need: vote.need,
+    remaining: Math.max(0, vote.endsAt - Date.now()),
+    canVote: vote.voters.has(player.token) && !vote.yes.has(player.token) && !vote.no.has(player.token),
+    aboutMe: vote.token === player.token,
+  };
+}
+
+function sendVote(room, result = null) {
+  for (const p of room.players.values()) io.to(p.id).emit('vote', { vote: voteInfo(room, p), result });
+}
+
+function endVote(room, passed) {
+  const { vote } = room;
+  clearTimeout(vote.handle);
+  room.vote = null;
+  sendVote(room, { name: vote.name, passed });
+  if (!passed) {
+    room.spared.set(vote.token, Date.now() + VOTE_PAUSE);
+    return;
+  }
+  const target = [...room.players.values()].find((p) => p.token === vote.token);
+  const shared = [...room.players.values()].some((p) => p !== target && p.ip === vote.ip);
+  bans.push({ code: room.code, token: vote.token, ip: shared ? null : vote.ip, until: Date.now() + BAN_MS });
+  const socket = target && io.sockets.sockets.get(target.id);
+  if (!socket) return;
+  socket.emit('kicked', { minutes: BAN_MS / 60_000 });
+  socket.disconnect(true);
+}
+
+/** Selesai lebih cepat kalau hasilnya sudah pasti. */
+function countVote(room) {
+  const { yes, no, need, voters } = room.vote;
+  if (yes.size >= need) endVote(room, true);
+  else if (voters.size - no.size < need) endVote(room, false);
+  else sendVote(room);
+}
 
 /* ---------- Tic-tac-toe di meja tengah ---------- */
 
@@ -294,6 +373,11 @@ io.on('connection', (socket) => {
     if (!has(GENDERS, data.gender)) return ack(fail('invalid', 'Pilih gender dulu ya.'));
     if (!has(COLORS, data.color)) return ack(fail('invalid', 'Pilih warna hoodie dulu ya.'));
 
+    const ban = banFor(code, token, ip);
+    if (ban) {
+      return ack(fail('banned', `Kamu dikeluarkan lewat voting. Coba lagi ${Math.ceil((ban.until - Date.now()) / 60_000)} menit lagi.`));
+    }
+
     removePlayer(socket); // kalau socket ini masih tercatat di room lain
 
     // Orang yang sama menyambung ulang (refresh / sinyal putus): gantikan sesi lamanya.
@@ -323,7 +407,7 @@ io.on('connection', (socket) => {
       room = {
         code, players: new Map(), saved: openSaved(code), history: [], nextMessageId: Date.now(),
         cat: { combo: 0, at: 0, spot: 0, path: null, duration: 0, arrivesAt: 0, handle: null },
-        timer: null, music: null, game: null,
+        timer: null, music: null, game: null, vote: null, spared: new Map(),
       };
       rooms.set(code, room);
       scheduleCat(room);
@@ -331,9 +415,10 @@ io.on('connection', (socket) => {
 
     const others = [...room.players.values()];
     const spawn = SPAWNS.find((s) => others.every((p) => p.spawn !== s)) ?? SPAWNS[0];
-    room.players.set(socket.id, {
+    const player = {
       id: socket.id,
-      token,
+      token: token || socket.id,
+      ip,
       author: digest(token || socket.id).toString('hex').slice(0, 8), // penanda goresan, tanpa membocorkan token
       spawn,
       name,
@@ -345,13 +430,15 @@ io.on('connection', (socket) => {
       x: spawn.x,
       y: spawn.y,
       dir: 'down',
-    });
+    };
+    room.players.set(socket.id, player);
     socket.data.code = code;
     socket.join(code);
     socket.leave('lobby');
     syncGame(room);
     ack({
-      ok: true, id: socket.id, code, state: roomState(room), history: room.history,
+      ok: true, id: socket.id, code, state: roomState(room),
+      history: room.history.slice(-LIMITS.history).map((m) => publicMessage(room, m)), vote: voteInfo(room, player),
       notes: room.saved.notes, strokes: room.saved.strokes,
       timer: timerInfo(room), cat: catInfo(room), music: musicInfo(room), game: room.game,
     });
@@ -390,10 +477,46 @@ io.on('connection', (socket) => {
   onPlayer('chat', [1.5, 6], (data, player, room) => {
     const text = cleanText(data.text, LIMITS.chat);
     if (!text) return fail('invalid', 'Pesannya kosong.');
-    const message = { key: room.nextMessageId++, id: player.id, name: player.name, color: player.color, text, at: Date.now() };
+    const message = { key: room.nextMessageId++, id: player.id, name: player.name, color: player.color, text, at: Date.now(), reactions: {} };
+    const source = room.history.find((m) => m.key === data.replyTo);
+    if (source) message.reply = { key: source.key, name: source.name, text: Array.from(source.text).slice(0, 80).join('') };
     room.history.push(message);
-    if (room.history.length > LIMITS.history) room.history.shift();
-    io.to(room.code).emit('chat', message);
+    if (room.history.length > KEEP_MESSAGES) room.history.shift();
+    io.to(room.code).emit('chat', publicMessage(room, message));
+  });
+
+  onPlayer('react', [3, 8], (data, player, room) => {
+    if (!REACTIONS.includes(data.type)) return fail('invalid', 'Reaksi tidak dikenal.');
+    const message = room.history.find((m) => m.key === data.key);
+    if (!message) return fail('too_old', 'Pesannya sudah terlalu lama.');
+    const people = message.reactions[data.type] ??= new Map();
+    if (!people.delete(player.token)) people.set(player.token, player.name);
+    if (!people.size) delete message.reactions[data.type];
+    io.to(room.code).emit('reactions', { key: message.key, reactions: publicMessage(room, message).reactions });
+  });
+
+  onPlayer('start_vote', [0.5, 3], (data, player, room) => {
+    const target = room.players.get(data.id);
+    if (!target || target === player) return fail('invalid', 'Orangnya sudah tidak ada di ruangan.');
+    if (room.vote) return fail('busy', 'Masih ada voting yang berjalan.');
+    if (room.players.size < VOTE_MIN_PLAYERS) return fail('too_few', `Voting butuh minimal ${VOTE_MIN_PLAYERS} orang di ruangan.`);
+    if (room.spared.get(target.token) > Date.now()) return fail('spared', `${target.name} baru saja divoting. Coba lagi beberapa menit lagi.`);
+    const voters = new Set([...room.players.values()].filter((p) => p !== target).map((p) => p.token));
+    room.vote = {
+      token: target.token, ip: target.ip, name: target.name, by: player.name,
+      voters, yes: new Set([player.token]), no: new Set(), need: Math.floor(voters.size / 2) + 1,
+      endsAt: Date.now() + VOTE_MS,
+      handle: setTimeout(() => endVote(room, false), VOTE_MS),
+    };
+    countVote(room);
+  });
+
+  onPlayer('cast_vote', [2, 5], (data, player, room) => {
+    const { vote } = room;
+    if (!vote) return fail('no_vote', 'Votingnya sudah selesai.');
+    if (!voteInfo(room, player).canVote) return fail('no_right', 'Kamu tidak bisa memilih di voting ini.');
+    (data.agree === true ? vote.yes : vote.no).add(player.token);
+    countVote(room);
   });
 
   onPlayer('typing', [2, 4], (_data, player, room) => {
@@ -471,13 +594,16 @@ io.on('connection', (socket) => {
     io.to(room.code).emit('strokes', [], player.name);
   });
 
-  onPlayer('music', [2, 8], (_data, player, room) => {
+  onPlayer('music', [2, 8], (data, player, room) => {
     if (player.seat || Math.hypot(player.x - PLAYER_SPOT.x, player.y - PLAYER_SPOT.y) > ITEM_RANGE) {
       return fail('too_far', 'Dekati piringan hitamnya dulu.');
     }
-    const track = room.music ? room.music.track + 1 : 0; // mati -> lagu 1 -> 2 -> 3 -> mati
-    room.music = track < TRACKS.length ? { track, startedAt: Date.now() } : null;
-    io.to(room.code).emit('music', { music: musicInfo(room), by: player.name });
+    const track = data?.track ?? null; // null = matikan
+    if (track !== null && !(Number.isInteger(track) && track >= 0 && track < TRACKS.length)) {
+      return fail('bad_track', 'Lagu itu tidak ada.');
+    }
+    if (track === (room.music?.track ?? null)) return; // sudah begitu
+    startTrack(room, track, player.name);
   });
 
   onPlayer('game_move', [4, 8], (data, player, room) => {
