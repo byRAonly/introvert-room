@@ -1,0 +1,10 @@
+services:
+  introvert-room:
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      PORT: 3000
+    ports:
+      # Hanya bisa diakses dari VPS itu sendiri; publik masuk lewat Nginx.
+      - "127.0.0.1:3000:3000"

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#1a1220">
+  <meta name="description" content="Ruang virtual malam hujan untuk dua orang. Duduk berdua dulu, baru ngobrol.">
+  <title>Introvert Room</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232a1d30'/%3E%3Cpath d='M11 6h10l5 11H6z' fill='%23ffc877'/%3E%3Cpath d='M16 17v8M11 26h10' stroke='%23fff3df' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="room" aria-label="Ruangan virtual. Klik lantai untuk berjalan, klik kursi untuk duduk."></canvas>
+
+    <!-- Layar masuk -->
+    <main id="join">
+      <form id="joinForm" class="card" novalidate>
+        <header>
+          <canvas id="preview" width="180" height="210" aria-hidden="true"></canvas>
+          <div>
+            <h1>Introvert Room</h1>
+            <p>Ruang malam hujan untuk dua orang. Duduk berdua dulu, baru ngobrol.</p>
+          </div>
+        </header>
+
+        <label for="name">Nama panggilan</label>
+        <input id="name" maxlength="16" autocomplete="nickname" placeholder="Mis. Rara" required>
+
+        <fieldset>
+          <legend>Warna hoodie</legend>
+          <div id="colors"></div>
+        </fieldset>
+
+        <label for="code">Room Code</label>
+        <div class="code-row">
+          <input id="code" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="4-10 huruf/angka" required>
+          <button type="button" id="makeCode" class="soft">Buat Kode</button>
+        </div>
+        <button type="button" id="copyLinkJoin" class="text-btn">Salin Link untuk teman</button>
+
+        <p id="joinError" class="error" role="alert" hidden></p>
+        <button id="joinBtn" class="primary">Masuk ruangan</button>
+      </form>
+    </main>
+
+    <!-- Antarmuka di dalam ruangan -->
+    <div id="hud" hidden>
+      <div class="top">
+        <div class="top-left">
+          <button id="copyLink" class="pill" title="Salin link ruangan" aria-label="Salin link ruangan">
+            <span id="roomCode"></span><i data-icon="link"></i>
+          </button>
+          <label class="pill status">
+            <span class="sr">Status kehadiran</span>
+            <select id="status"></select>
+          </label>
+        </div>
+        <div class="top-right">
+          <button id="rainBtn" class="icon" data-icon="rain" title="Suara hujan" aria-label="Suara hujan" aria-pressed="false"></button>
+          <button id="musicBtn" class="icon" data-icon="music" title="Musik lo-fi" aria-label="Musik lo-fi" aria-pressed="false"></button>
+          <button id="dimBtn" class="icon" data-icon="lamp" title="Lampu ruangan"></button>
+          <button id="notesBtn" class="icon" data-icon="note" title="Papan catatan" aria-label="Papan catatan"></button>
+          <button id="leaveBtn" class="icon" data-icon="exit" title="Keluar ruangan" aria-label="Keluar ruangan"></button>
+        </div>
+      </div>
+
+      <section id="logPanel" aria-label="Log chat" hidden>
+        <header>
+          <h2>Obrolan</h2>
+          <button id="closeLog" class="icon plain" data-icon="close" aria-label="Tutup log chat"></button>
+        </header>
+        <ol id="log" aria-live="polite"></ol>
+      </section>
+
+      <div class="dock" id="dock">
+        <div class="actions">
+          <button id="seatBtn" class="seat">Duduk</button>
+          <div id="emotes" role="group" aria-label="Emote"></div>
+        </div>
+        <form id="chatForm" autocomplete="off">
+          <button type="button" id="logBtn" class="icon" data-icon="chat" aria-label="Buka log chat" aria-expanded="false"></button>
+          <input id="chatInput" maxlength="240" enterkeyhint="send" aria-label="Pesan" disabled>
+          <button id="sendBtn" class="icon send" data-icon="send" aria-label="Kirim pesan" disabled></button>
+        </form>
+      </div>
+    </div>
+
+    <div id="offline" role="status" hidden>Koneksi terputus. Menyambungkan lagi…</div>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <dialog id="notesDialog" aria-labelledby="notesTitle">
+    <header>
+      <h2 id="notesTitle">Papan catatan</h2>
+      <button id="closeNotes" class="icon plain" data-icon="close" aria-label="Tutup papan catatan"></button>
+    </header>
+    <ul id="notesList"></ul>
+    <form id="noteForm">
+      <label for="noteText">Tempel catatan baru</label>
+      <textarea id="noteText" maxlength="120" rows="2" placeholder="Maks. 120 karakter"></textarea>
+      <div class="note-actions">
+        <div id="noteColors" role="group" aria-label="Warna kertas"></div>
+        <button class="primary">Tempel</button>
+      </div>
+      <p class="hint">Papan memuat 20 catatan. Setelah penuh, yang paling lama dilepas.</p>
+    </form>
+  </dialog>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
