@@ -51,6 +51,12 @@ export function setDucked(on) {
 }
 
 /** Pengukur keras suara untuk tanda "sedang bicara"; tidak ikut memutar suaranya. */
+/** Trek suara hening, untuk ikut voice tanpa mikrofon. */
+export function silentStream() {
+  context();
+  return ctx.createMediaStreamDestination().stream;
+}
+
 export function createMeter(stream) {
   context();
   const source = ctx.createMediaStreamSource(stream);

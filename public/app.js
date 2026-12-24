@@ -589,7 +589,6 @@ function stopShare() {
 
 const MIC_ERRORS = {
   NotAllowedError: 'Izin mikrofon ditolak. Izinkan lewat pengaturan situs di browser, lalu coba lagi.',
-  NotFoundError: 'Tidak ada mikrofon di perangkat ini.',
   NotReadableError: 'Mikrofon sedang dipakai aplikasi lain.',
 };
 
@@ -616,6 +615,7 @@ async function joinVoice(next) {
       channel = next;
       meetingOpen = next === 'meeting';
       announceVoice();
+      if (voice.listening) toast('Tidak ada mikrofon di perangkat ini, jadi kamu hanya mendengar.', 5000);
     }
   } catch (err) {
     toast(MIC_ERRORS[err.name] ?? 'Mikrofon tidak bisa dibuka.', 5000);
@@ -641,7 +641,7 @@ function renderVoice() {
   $('voiceJoin').disabled = voiceStarting;
   $('voiceBar').hidden = !voice.active;
   $('voiceMute').innerHTML = iconSvg(voice.muted ? 'micOff' : 'mic');
-  $('voiceMute').append(voice.muted ? 'Mikrofon mati' : 'Mikrofon nyala');
+  $('voiceMute').append(voice.listening ? 'Hanya mendengar' : voice.muted ? 'Mikrofon mati' : 'Mikrofon nyala');
   $('voiceMute').setAttribute('aria-pressed', voice.muted);
   $('voiceLeave').textContent = inMeeting() ? 'Keluar' : 'Keluar voice';
   $('shareBtn').hidden = !inMeeting() || !canShare();
@@ -765,7 +765,17 @@ $('stageFull').addEventListener('click', () => {
   if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
   else video.webkitEnterFullscreen?.(); // iPhone
 });
-$('voiceMute').addEventListener('click', () => {
+$('voiceMute').addEventListener('click', async () => {
+  if (voice.listening) { // mungkin mikrofonnya baru dicolok
+    try {
+      if (!await voice.openMic()) return;
+    } catch (err) {
+      return toast(MIC_ERRORS[err.name] ?? 'Mikrofon tidak bisa dibuka.', 5000);
+    }
+    if (voice.listening) return toast('Belum ada mikrofon yang terdeteksi.');
+    renderVoice();
+    return announceVoice();
+  }
   voice.setMuted(!voice.muted); // langsung berlaku, tanpa menunggu server
   renderVoice();
   announceVoice();
@@ -1637,7 +1647,7 @@ toggleButton('cleanBtn', async (on) => {
     toast('Mikrofonnya tidak bisa dibuka lagi. Coba gabung ulang.');
     return;
   }
-  if (on && voice.active && !voice.cleaning) toast('Peredam bising ini tidak didukung browsermu, jadi dipakai yang bawaan.');
+  if (on && voice.active && !voice.listening && !voice.cleaning) toast('Peredam bising ini tidak didukung browsermu, jadi dipakai yang bawaan.');
 });
 if (store.get('localStorage', 'ir-clean') === '0') $('cleanBtn').click();
 toggleButton('pingBtn', (on) => store.set('localStorage', 'ir-ping', on ? '1' : '0'));

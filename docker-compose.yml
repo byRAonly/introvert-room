@@ -12,6 +12,8 @@ services:
       ROOM_PASSWORD: ${ROOM_PASSWORD:?Isi ROOM_PASSWORD di file .env}
       TURN_HOST: ${TURN_HOST:?Isi TURN_HOST di file .env dengan IP publik VPS}
       TURN_SECRET: ${TURN_SECRET:?Isi TURN_SECRET di file .env}
+      TURN_UDP_PORT: ${TURN_UDP_PORT:-3478}
+      TURN_TCP_PORT: ${TURN_TCP_PORT:-3478}
     volumes:
       - room-data:/app/data # catatan tempel & gambar
     ports:
@@ -29,6 +31,9 @@ services:
       - --min-port=49160
       - --max-port=49759
       - --external-ip=${TURN_HOST}
+      # Di belakang NAT, IP di mesin berbeda dari IP publik: isi TURN_LOCAL_IP
+      - --listening-ip=${TURN_LOCAL_IP:-${TURN_HOST}}
+      - --relay-ip=${TURN_LOCAL_IP:-${TURN_HOST}}
       - --realm=introvert-room
       - --use-auth-secret
       - --static-auth-secret=${TURN_SECRET}
@@ -37,6 +42,8 @@ services:
       - --no-tls
       - --no-tcp-relay
       - --no-multicast-peers
+      # Dua orang yang sama-sama lewat relay saling terhubung melalui IP VPS sendiri
+      - --allowed-peer-ip=${TURN_LOCAL_IP:-${TURN_HOST}}
       # Jangan sampai dipakai untuk menjangkau jaringan internal VPS
       - --denied-peer-ip=0.0.0.0-0.255.255.255
       - --denied-peer-ip=10.0.0.0-10.255.255.255

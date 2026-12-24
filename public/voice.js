@@ -1,5 +1,5 @@
 // Voice chat: tiap orang di saluran yang sama saling tersambung langsung.
-import { createMeter } from './audio.js';
+import { createMeter, silentStream } from './audio.js';
 import { denoise, loadDenoiser } from './denoise.js';
 import { createLinks, tuneSender, warmUp } from './rtc.js';
 
@@ -14,7 +14,7 @@ const SPEAKING_HOLD = 350; // ms, supaya tandanya tidak berkedip di sela kata
  * onMicLost(): mikrofon dicabut atau izinnya ditarik.
  */
 export function createVoice({ signal, onFail, onMicLost }) {
-  let mic = null; // { raw, stream, track, cleaner, meter, spokeAt }
+  let mic = null; // { raw, stream, track, cleaner, meter, spokeAt, silent }; silent = tanpa mikrofon, hanya mendengar
   let clean = true; // peredam bising RNNoise
   let selfId = null;
   let members = new Set(); // id orang lain di saluran yang sama
@@ -78,6 +78,13 @@ export function createVoice({ signal, onFail, onMicLost }) {
     }
   }
 
+  /** Tidak ada mikrofon di perangkat: tetap tersambung supaya bisa mendengar. */
+  function listenOnly(err) {
+    if (err.name !== 'NotFoundError') throw err;
+    const stream = silentStream();
+    return { raw: stream, stream, track: stream.getAudioTracks()[0], cleaner: null, meter: createMeter(stream), spokeAt: -Infinity, silent: true };
+  }
+
   const applyMute = (source, muted) => {
     for (const track of [source.track, ...source.raw.getTracks()]) track.enabled = !muted;
   };
@@ -85,13 +92,13 @@ export function createVoice({ signal, onFail, onMicLost }) {
   /** Pasang mikrofon baru; false kalau keburu dibatalkan. */
   async function useMic() {
     const mine = ++request;
-    const next = await capture(clean);
+    const next = await capture(clean).catch(listenOnly);
     if (mine !== request) {
       release(next);
       return false;
     }
     const old = mic;
-    applyMute(next, Boolean(old) && !old.track.enabled);
+    applyMute(next, next.silent || (Boolean(old) && !old.silent && !old.track.enabled));
     mic = next;
     next.raw.getAudioTracks()[0].onended = () => mic === next && onMicLost(); // tidak dipanggil saat kita sendiri yang menghentikannya
     for (const { pc } of links.all()) for (const sender of pc.getSenders()) sender.replaceTrack(next.track).catch(() => {});
@@ -102,6 +109,8 @@ export function createVoice({ signal, onFail, onMicLost }) {
   return {
     get active() { return Boolean(mic); },
     get muted() { return Boolean(mic) && !mic.track.enabled; },
+    /** Ikut voice tanpa mikrofon. */
+    get listening() { return Boolean(mic?.silent); },
     /** RNNoise benar-benar sedang bekerja, bukan sekadar dipilih. */
     get cleaning() { return Boolean(mic?.cleaner); },
 
@@ -117,7 +126,7 @@ export function createVoice({ signal, onFail, onMicLost }) {
     async setClean(on) {
       if (on === clean) return;
       clean = on;
-      if (mic) await useMic();
+      if (mic && !mic.silent) await useMic();
     },
 
     /** Samakan sambungan dengan daftar orang di saluran ini. Dari tiap pasangan, id yang lebih kecil yang menelepon. */
@@ -137,7 +146,7 @@ export function createVoice({ signal, onFail, onMicLost }) {
     },
 
     setMuted(muted) {
-      if (mic) applyMute(mic, muted);
+      if (mic && !mic.silent) applyMute(mic, muted);
     },
 
     /** Orang yang sedang bicara, termasuk diri sendiri: id -> keras suaranya (0-1). */

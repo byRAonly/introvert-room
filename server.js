@@ -34,6 +34,9 @@ const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 // Server TURN (coturn): perantara suara & layar saat dua browser tidak bisa tersambung langsung.
 const TURN_HOST = process.env.TURN_HOST ?? '';
 const TURN_SECRET = process.env.TURN_SECRET ?? '';
+// Port publik; bisa berbeda dari 3478 kalau penyedia VPS memakai port forwarding.
+const TURN_UDP_PORT = Number(process.env.TURN_UDP_PORT) || 3478;
+const TURN_TCP_PORT = Number(process.env.TURN_TCP_PORT) || 3478;
 const TURN_SECONDS = 24 * 3600; // masa berlaku kredensial
 
 const app = express();
@@ -120,7 +123,7 @@ function turnServers(player) {
   if (!TURN_HOST || !TURN_SECRET) return [];
   const username = `${Math.floor(Date.now() / 1000) + TURN_SECONDS}:${player.id}`;
   const credential = createHmac('sha1', TURN_SECRET).update(username).digest('base64');
-  return [{ urls: [`turn:${TURN_HOST}:3478?transport=udp`, `turn:${TURN_HOST}:3478?transport=tcp`], username, credential }];
+  return [{ urls: [`turn:${TURN_HOST}:${TURN_UDP_PORT}?transport=udp`, `turn:${TURN_HOST}:${TURN_TCP_PORT}?transport=tcp`], username, credential }];
 }
 
 /** Pesan perkenalan WebRTC. Disusun ulang supaya hanya bentuk yang dikenal yang diteruskan; null = tolak. */
