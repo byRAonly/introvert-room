@@ -90,6 +90,8 @@ export function createLinks({ kind, signal, onOpen, onConnected, onClose, onFail
     call,
     receive,
     has: (id) => links.has(id),
+    /** Tersambung atau masih mencoba; false kalau belum ada atau sudah gagal. */
+    alive: (id) => links.has(id) && !(links.get(id).pc.connectionState === 'failed' && (tries.get(id) ?? 0) >= MAX_TRIES),
     all: () => links.values(),
     /** Tutup sambungan ke orang yang sudah tidak ada di `members`. */
     keep(members) {

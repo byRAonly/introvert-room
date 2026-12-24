@@ -1,6 +1,6 @@
 # Introvert Room
 
-Ruang virtual 2D malam hujan untuk maksimal 10 orang. Saat ini semua orang masuk ke satu ruangan tanpa kode; kosongkan `SINGLE_ROOM` di `public/world.js` untuk memakai Room Code lagi. Batasnya bisa diubah lewat `MAX_PLAYERS` di `public/world.js` (tambahkan juga titik di `SPAWNS`).
+Ruang virtual 2D malam hujan untuk maksimal 10 orang. Ada ruang Utama dan ruang Meeting. Batasnya bisa diubah lewat `MAX_PLAYERS` di `public/world.js` (tambahkan juga titik di `SPAWNS`).
 
 ## Jalankan di komputer sendiri
 
@@ -19,6 +19,7 @@ npm start        # http://localhost:3000
 | Aksi | Desktop | HP |
 | --- | --- | --- |
 | Jalan | WASD / panah / klik lantai | Tap lantai |
+| Melihat sekeliling | Tahan klik lalu geser | Geser dengan satu jari |
 | Duduk | Klik kursi, atau `E` untuk yang terdekat | Tap kursi |
 | Berdiri | Klik lantai, jalan, atau `E` | Tap lantai |
 | Mulai / selesai mengetik | `Enter` / `Esc` | Tap kolom pesan / tap ruangan |
@@ -30,14 +31,13 @@ npm start        # http://localhost:3000
 | Papan gambar bersama | Klik papan gambar di kiri jendela | Sama |
 | Balas pesan / beri reaksi | Buka log chat, lalu tombol `…` di samping pesan | Sama |
 | Lihat siapa di sini / voting keluarkan orang | Klik jumlah orang (mis. `3/10`) | Sama |
-| Tic-tac-toe | Duduk berdua di meja tengah, lalu tombol Tic-tac-toe | Sama |
-| Voice chat | Tombol Voice, pilih Nongkrong atau Ruang meeting, lalu izinkan mikrofon | Sama |
-| Share layar | Tombol Share layar di ruang meeting | Hanya menonton |
-| Timer fokus bersama | Klik jam dinding atau tombol Timer | Sama |
+| Tic-tac-toe | Duduk berdua di meja tengah, tekan Tic-tac-toe, lalu lawan menerima ajakannya | Sama |
+| Ganti gaya rambut | Tombol Gaya | Ikon gunting |
+| Pindah ruangan | Tombol Meeting / Utama di kiri atas; Meeting langsung memakai voice | Sama |
+| Voice chat di ruang utama | Tombol Voice untuk mendengar, lalu Bicara untuk menyalakan mikrofon | Sama |
+| Share layar | Tombol Share layar di ruang meeting | Android: Bagikan foto, karena browsernya belum bisa share layar |
 
-Klik kucing: avatar berjalan mendekat, lalu mengelusnya. Elus 5 kali beruntun (boleh bergantian) supaya ia berguling. Efek suara (dengkur, gitar, bel timer) bisa dimatikan lewat tombol suara. Tombol `?` menunjukkan semua benda yang bisa diklik.
-
-Timer fokus berjalan 25 menit fokus dan 5 menit istirahat, bergantian. Durasinya bisa diubah lewat `FOCUS_MINUTES` dan `BREAK_MINUTES`.
+Klik kucing: avatar berjalan mendekat, lalu mengelusnya. Elus 5 kali beruntun (boleh bergantian) supaya ia berguling. Efek suara (dengkur dan gitar) bisa dimatikan lewat tombol suara. Tombol `?` menunjukkan semua benda yang bisa diklik.
 
 ## Struktur
 
@@ -50,7 +50,7 @@ public/audio.js        Hujan & lo-fi sintetis
 public/rtc.js          Sambungan WebRTC antar browser
 public/voice.js        Voice chat
 public/denoise.js      Peredam bising RNNoise
-public/screen.js       Share layar di ruang meeting
+public/screen.js       Share layar & foto di ruang meeting
 public/weather.js      Jam & cuaca di luar jendela
 public/icons.js        Ikon tombol & emote
 deploy/nginx.conf      Contoh reverse proxy
@@ -114,7 +114,7 @@ Memperbarui aplikasi: `git pull`, lalu `sudo docker compose up -d --build`. Meli
 
 ### Kalau voice tidak jalan
 
-- Muncul "Voice butuh HTTPS": situs dibuka lewat `http://` atau alamat IP. Pakai domain dengan HTTPS.
+- Muncul "Browser hanya mengizinkan mikrofon di alamat HTTPS": situs dibuka lewat `http://` atau alamat IP. Pakai domain dengan HTTPS.
 - Muncul "Suara dengan … tidak bisa tersambung": periksa `sudo docker compose logs turn`, isi `TURN_HOST`, dan port di atas. Setelah mengubah `.env`, jalankan `sudo docker compose up -d`.
 
 ## Perlu diketahui
@@ -124,14 +124,14 @@ Memperbarui aplikasi: `git pull`, lalu `sudo docker compose up -d --build`. Meli
 - Pemandangan jendela mengikuti jam perangkat, dan hujannya kadang reda. Untuk mencoba suasana lain, buka alamat dengan `?jam=17:45` atau `?hujan=0`.
 - Kata kasar di nama, chat, dan catatan diganti `***`. Daftarnya di `kata-kasar.js`; restart server setelah mengubahnya. Ejaan yang sengaja diakali dan gambar di papan tetap bisa lolos.
 - Voting mengeluarkan orang butuh minimal 3 orang dan persetujuan lebih dari separuh orang lainnya. Yang dikeluarkan tidak bisa masuk selama 15 menit dari perangkat atau IP yang sama; kalau IP-nya dipakai bersama orang lain di ruangan, hanya tab itu yang ditolak. Kalau ia terus kembali, ganti `ROOM_PASSWORD`.
-- Voice chat butuh HTTPS (atau `localhost`). Suaranya langsung antar browser dan terenkripsi; server hanya mengantar perkenalan lewat Socket.io. Kalau jaringan memblokir sambungan langsung, suara dan layar diteruskan oleh coturn di VPS, tetap terenkripsi. Browser menghubungi server STUN publik Cloudflare dan Google, dan IP peserta bisa terlihat oleh peserta voice lain.
-- Ruang meeting adalah saluran voice terpisah: suaranya tidak terdengar oleh yang nongkrong, dan sebaliknya. Siapa pun di ruangan bisa masuk, jadi meeting ini tidak privat. Hanya satu orang yang bisa berbagi layar pada satu waktu.
+- Mendengar voice bisa tanpa mikrofon dan tanpa HTTPS. Berbicara dan share layar butuh HTTPS (atau `localhost`). Suaranya langsung antar browser dan terenkripsi; server hanya mengantar perkenalan lewat Socket.io. Kalau jaringan memblokir sambungan langsung, suara dan layar diteruskan oleh coturn di VPS, tetap terenkripsi. Browser menghubungi server STUN publik Cloudflare dan Google, dan IP peserta bisa terlihat oleh peserta voice lain.
+- Orang yang sedang di ruang Meeting tetap terlihat di ruang Utama dengan kacamata VR; barang bawaannya ditaruh.
+- Ruang meeting adalah saluran voice terpisah: suaranya tidak terdengar di ruang Utama, dan sebaliknya. Siapa pun di ruangan bisa masuk, jadi meeting ini tidak privat. Hanya satu orang yang bisa berbagi layar pada satu waktu.
 - Share layar dikirim terpisah ke tiap penonton. Upload pembaginya paling banyak sekitar 8 Mbps (2,5 Mbps per penonton).
 - coturn memakai port 3478 (UDP dan TCP). Jaringan yang hanya mengizinkan port 443 tetap tidak bisa memakai voice. Sensor kata kasar tidak berlaku untuk suara.
 - Lagu pindah sendiri tiap 4 menit (`SONG_MINUTES`).
 - Untuk memasang di HP: buka lewat HTTPS, lalu pilih "Tambahkan ke layar utama" di menu browser.
 - Kucing pindah tempat rata-rata tiap 90 detik (`CAT_SECONDS`).
 - Jalankan satu instance saja. Beberapa instance butuh penyimpanan bersama (mis. Redis).
-- Dalam mode satu ruangan, siapa pun yang tahu alamat web dan kata sandinya bisa masuk. Salah kata sandi 10 kali memblokir IP itu selama 5 menit.
-- Warna hoodie tidak boleh sama dalam satu ruangan, jadi jumlah `COLORS` harus minimal `MAX_PLAYERS`.
-- Dalam mode Room Code, pakai "Buat Kode" daripada kode yang mudah ditebak.
+- Siapa pun yang tahu alamat web dan kata sandinya bisa masuk. Salah kata sandi 10 kali memblokir IP itu selama 5 menit.
+- Warna baju tidak boleh sama dalam satu ruangan, jadi jumlah `COLORS` harus minimal `MAX_PLAYERS`.

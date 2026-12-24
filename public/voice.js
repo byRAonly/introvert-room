@@ -78,9 +78,8 @@ export function createVoice({ signal, onFail, onMicLost }) {
     }
   }
 
-  /** Tidak ada mikrofon di perangkat: tetap tersambung supaya bisa mendengar. */
-  function listenOnly(err) {
-    if (err.name !== 'NotFoundError') throw err;
+  /** Pengganti mikrofon berupa suara hening: tersambung supaya bisa mendengar, tanpa izin apa pun. */
+  function silence() {
     const stream = silentStream();
     return { raw: stream, stream, track: stream.getAudioTracks()[0], cleaner: null, meter: createMeter(stream), spokeAt: -Infinity, silent: true };
   }
@@ -89,20 +88,25 @@ export function createVoice({ signal, onFail, onMicLost }) {
     for (const track of [source.track, ...source.raw.getTracks()]) track.enabled = !muted;
   };
 
-  /** Pasang mikrofon baru; false kalau keburu dibatalkan. */
+  /** Pakai sumber suara ini di semua sambungan, menggantikan yang lama. */
+  function use(next) {
+    const old = mic;
+    applyMute(next, next.silent || (Boolean(old) && !old.silent && !old.track.enabled));
+    mic = next;
+    if (!next.silent) next.raw.getAudioTracks()[0].onended = () => mic === next && onMicLost(); // tidak dipanggil saat kita sendiri yang menghentikannya
+    for (const { pc } of links.all()) for (const sender of pc.getSenders()) sender.replaceTrack(next.track).catch(() => {});
+    if (old) release(old);
+  }
+
+  /** Nyalakan mikrofon (butuh HTTPS & izin); false kalau keburu dibatalkan. */
   async function useMic() {
     const mine = ++request;
-    const next = await capture(clean).catch(listenOnly);
+    const next = await capture(clean);
     if (mine !== request) {
       release(next);
       return false;
     }
-    const old = mic;
-    applyMute(next, next.silent || (Boolean(old) && !old.silent && !old.track.enabled));
-    mic = next;
-    next.raw.getAudioTracks()[0].onended = () => mic === next && onMicLost(); // tidak dipanggil saat kita sendiri yang menghentikannya
-    for (const { pc } of links.all()) for (const sender of pc.getSenders()) sender.replaceTrack(next.track).catch(() => {});
-    if (old) release(old);
+    use(next);
     return true;
   }
 
@@ -113,6 +117,12 @@ export function createVoice({ signal, onFail, onMicLost }) {
     get listening() { return Boolean(mic?.silent); },
     /** RNNoise benar-benar sedang bekerja, bukan sekadar dipilih. */
     get cleaning() { return Boolean(mic?.cleaner); },
+
+    /** Ikut voice sebagai pendengar; juga dipakai saat mikrofonnya terputus. */
+    listen() {
+      request++;
+      use(silence());
+    },
 
     openMic: useMic,
 
@@ -135,7 +145,7 @@ export function createVoice({ signal, onFail, onMicLost }) {
       selfId = id;
       members = new Set(ids);
       links.keep(members);
-      for (const other of members) if (selfId < other && !links.has(other)) links.call(other);
+      for (const other of members) if (selfId < other && !links.alive(other)) links.call(other);
       for (const link of links.all()) if (link.pc.connectionState === 'connected') setBitrate(link);
     },
 

@@ -1,9 +1,10 @@
-// Share layar di ruang meeting: satu orang mengirim, yang lain menonton.
+// Share layar atau foto di ruang meeting: satu orang mengirim, yang lain menonton.
 import { createLinks, tuneSender } from './rtc.js';
 
 // Gambar dikirim terpisah ke tiap penonton, jadi jatah upload dibagi rata
 const TOTAL_BITRATE = 8_000_000;
 const MAX_BITRATE = 2_500_000;
+const MAX_PHOTO = 1920; // px, sisi terpanjang
 const MAX_FPS = 15; // tulisan yang tajam lebih penting daripada gerakan yang mulus
 
 export const canShare = () => Boolean(navigator.mediaDevices?.getDisplayMedia);
@@ -14,6 +15,7 @@ export const canShare = () => Boolean(navigator.mediaDevices?.getDisplayMedia);
  */
 export function createScreen({ signal, onFail, onView, onEnded }) {
   let stream = null; // layar kita sendiri
+  let photoTimer = null; // terisi selama yang dibagikan adalah foto
   let viewers = new Set();
 
   const setQuality = ({ pc }) => {
@@ -40,10 +42,14 @@ export function createScreen({ signal, onFail, onView, onEnded }) {
     viewers = new Set();
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
+    if (photoTimer) onView(null);
+    clearInterval(photoTimer);
+    photoTimer = null;
   }
 
   return {
     get active() { return Boolean(stream); },
+    get isPhoto() { return Boolean(photoTimer); },
 
     /** Buka pemilih layar bawaan browser. */
     async pick() {
@@ -55,6 +61,28 @@ export function createScreen({ signal, onFail, onView, onEnded }) {
       track.contentHint = 'detail';
       stream = picked;
       track.onended = () => stream === picked && onEnded();
+    },
+
+    /** Bagikan foto, untuk HP yang browsernya tidak bisa share layar. Dikirim sebagai video dari canvas. */
+    async pickPhoto(file) {
+      const image = await createImageBitmap(file);
+      const scale = Math.min(1, MAX_PHOTO / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas');
+      // Sebagian encoder video hanya menerima ukuran genap
+      canvas.width = Math.max(2, Math.round((image.width * scale) / 2) * 2);
+      canvas.height = Math.max(2, Math.round((image.height * scale) / 2) * 2);
+      const c = canvas.getContext('2d');
+      const draw = () => {
+        c.fillStyle = '#fff'; // latar untuk PNG transparan
+        c.fillRect(0, 0, canvas.width, canvas.height);
+        c.drawImage(image, 0, 0, canvas.width, canvas.height);
+      };
+      stop();
+      draw();
+      stream = canvas.captureStream(2);
+      stream.getVideoTracks()[0].contentHint = 'detail';
+      photoTimer = setInterval(draw, 500); // canvas yang diam tidak mengirim gambar ke penonton baru
+      onView(stream);
     },
 
     /** Kirim ke semua penonton, termasuk yang baru bergabung. */

@@ -429,19 +429,29 @@ export function setMusicAudible(on) {
   if (music) fade(music.out, on ? 0.75 : 0, 0.8);
 }
 
-/* ---------- Efek: gitar & bel timer ---------- */
+/* ---------- Efek: gitar & bunyi pesan ---------- */
 
 let effectsOn = true;
 export function setEffects(on) {
   effectsOn = on;
 }
 
+// Nada MIDI dari senar paling rendah, sesuai bentuk kunci gitar aslinya
 const CHORD_NOTES = {
   C: [48, 52, 55, 60, 64],
-  G: [43, 47, 50, 55, 59, 67],
-  Am: [45, 52, 57, 60, 64],
+  D: [50, 57, 62, 66],
+  E: [40, 47, 52, 56, 59, 64],
   F: [41, 48, 53, 57, 60, 65],
+  G: [43, 47, 50, 55, 59, 67],
+  A: [45, 52, 57, 61, 64],
+  B: [47, 54, 59, 63, 66],
+  Cm: [48, 55, 60, 63, 67],
+  Dm: [50, 57, 62, 65],
   Em: [40, 47, 52, 55, 59, 64],
+  Fm: [41, 48, 53, 56, 60, 65],
+  Gm: [43, 50, 55, 58, 62, 67],
+  Am: [45, 52, 57, 60, 64],
+  Bm: [47, 54, 59, 62, 66],
 };
 const strings = new Map();
 
@@ -474,10 +484,6 @@ export function playChord(name) {
     last.start(ctx.currentTime + 0.01 + i * 0.026);
   });
   last.onended = () => out.disconnect();
-}
-
-export function chime() {
-  if (effectsOn) bell([76, 83], 0.32, 0.11);
 }
 
 /** Bunyi pelan untuk pesan baru saat tab tidak sedang dilihat. */

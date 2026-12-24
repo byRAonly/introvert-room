@@ -38,19 +38,15 @@
           <div id="genders"></div>
         </fieldset>
 
-        <fieldset>
-          <legend>Warna hoodie</legend>
-          <div id="colors"></div>
+        <fieldset id="hairField">
+          <legend>Gaya rambut</legend>
+          <div id="hairs" class="hairs"></div>
         </fieldset>
 
-        <div id="codeFields">
-        <label for="code">Room Code</label>
-        <div class="code-row">
-          <input id="code" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="4-10 huruf/angka" required>
-          <button type="button" id="makeCode" class="soft">Buat Kode</button>
-        </div>
-        <button type="button" id="copyLinkJoin" class="text-btn">Salin Link untuk teman</button>
-        </div>
+        <fieldset>
+          <legend>Warna baju</legend>
+          <div id="colors"></div>
+        </fieldset>
 
         <div id="passwordField" hidden>
           <label for="password">Kata sandi</label>
@@ -65,15 +61,12 @@
     <!-- Antarmuka di dalam ruangan -->
     <div id="hud" hidden>
       <div class="top">
-        <button id="copyLink" class="pill" title="Salin link ruangan" aria-label="Salin link ruangan">
-            <span id="roomCode"></span><i data-icon="link"></i>
-        </button>
+        <div class="top-left">
+          <button id="headcount" class="pill" title="Siapa saja di sini"></button>
+          <button id="roomBtn" class="pill"><span id="roomIcon"></span><span id="roomName"></span><b id="meetingCount"></b></button>
+        </div>
         <div class="top-info">
-          <div class="pill status">
-            <button id="headcount" title="Siapa saja di sini"></button>
-            <select id="status" aria-label="Status kehadiran"></select>
-          </div>
-          <button id="timerBtn" class="pill" title="Timer fokus bersama"><i data-icon="timer"></i><span id="timerText">Timer</span></button>
+          <button id="hairBtn" class="pill" title="Ganti gaya rambut" aria-label="Ganti gaya rambut"><i data-icon="scissors"></i><span>Gaya</span></button>
           <button id="voiceJoin" class="pill" title="Gabung voice chat" aria-label="Gabung voice chat"><i data-icon="mic"></i><span>Voice</span></button>
         </div>
         <div class="top-right">
@@ -95,9 +88,9 @@
 
       <details id="voiceList" open hidden>
         <summary><i data-icon="sound"></i>Voice <span id="voiceCount"></span></summary>
-        <button class="channel" data-channel="santai">Nongkrong</button>
+        <button class="channel" data-channel="santai">Utama</button>
         <ul data-members="santai"></ul>
-        <button class="channel" data-channel="meeting">Ruang meeting</button>
+        <button class="channel" data-channel="meeting">Meeting</button>
         <ul data-members="meeting"></ul>
       </details>
 
@@ -127,10 +120,17 @@
             <button id="voteNo" class="pill">Jangan</button>
           </div>
         </div>
+        <div id="invite" role="alert" hidden>
+          <p id="inviteText"></p>
+          <div class="answers">
+            <button id="inviteYes" class="act">Main</button>
+            <button id="inviteNo" class="pill">Nanti saja</button>
+          </div>
+        </div>
         <div class="held" id="voiceBar" role="group" aria-label="Voice chat" hidden>
           <button id="voiceMute" class="pill"></button>
           <button id="shareBtn" class="pill" hidden></button>
-          <button id="meetingToggle" class="pill" hidden></button>
+          <input id="photoFile" type="file" accept="image/*" hidden>
           <button id="voiceLeave" class="pill"></button>
         </div>
         <div class="held" id="held" hidden>
@@ -175,20 +175,10 @@
     </form>
   </dialog>
 
-  <dialog id="timerDialog" aria-labelledby="timerTitle">
-    <header>
-      <h2 id="timerTitle">Timer fokus bersama</h2>
-      <button id="closeTimer" class="icon plain" data-icon="close" aria-label="Tutup timer"></button>
-    </header>
-    <p id="timerBig" aria-live="off"></p>
-    <p id="timerInfo"></p>
-    <button id="timerToggle" class="primary"></button>
-  </dialog>
-
   <dialog id="gameDialog" aria-labelledby="gameTitle">
     <header>
       <h2 id="gameTitle">Tic-tac-toe</h2>
-      <button class="icon plain" data-close data-icon="close" aria-label="Tutup permainan"></button>
+      <button class="icon plain" data-close data-icon="close" aria-label="Keluar dari permainan"></button>
     </header>
     <p id="gameScore"></p>
     <div id="gameBoard"></div>
@@ -198,13 +188,20 @@
 
   <dialog id="voiceDialog" aria-labelledby="voiceTitle">
     <header>
-      <h2 id="voiceTitle">Gabung voice chat</h2>
+      <h2 id="voiceTitle"></h2>
       <button class="icon plain" data-close data-icon="close" aria-label="Batal gabung voice"></button>
     </header>
-    <p>Mikrofonmu langsung menyala setelah bergabung. Kamu bisa mematikannya kapan saja. Tanpa mikrofon, kamu tetap bisa mendengar.</p>
-    <button class="choice" data-channel="santai"><b>Nongkrong</b><span>Ngobrol sambil jalan-jalan di ruangan</span></button>
-    <button class="choice" data-channel="meeting"><b>Ruang meeting</b><span>Suara terpisah dari yang nongkrong, bisa share layar</span></button>
+    <p>Kamu masuk sebagai pendengar, tanpa mikrofon. Kalau mau ngobrol, tekan <b>Bicara</b> lalu izinkan mikrofonnya.</p>
+    <button id="voiceGo" class="primary">Gabung</button>
     <p class="hint">Suara dan layar dikirim langsung antar perangkat dan terenkripsi, tidak lewat server ruangan. Karena itu, alamat IP-mu bisa diketahui orang lain di voice. Pakai headset supaya tidak bergema.</p>
+  </dialog>
+
+  <dialog id="hairDialog" aria-labelledby="hairTitle">
+    <header>
+      <h2 id="hairTitle">Ganti gaya rambut</h2>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup pilihan gaya rambut"></button>
+    </header>
+    <div id="roomHairs" class="hairs"></div>
   </dialog>
 
   <dialog id="peopleDialog" aria-labelledby="peopleTitle">

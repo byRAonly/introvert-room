@@ -42,14 +42,12 @@ export const ITEMS = {
 };
 export const ITEM_RANGE = 40;
 export const ITEM_MS = 480; // lama barang berpindah antara tangan dan tempatnya
+export const VR_MS = 1100; // lama memasang / melepas kacamata VR saat masuk / keluar Meeting
 export const SIP_MS = 1500; // lama satu seruputan kopi
-export const CHORDS = ['C', 'G', 'Am', 'F', 'Em'];
+// Baris atas mayor, bawah minor; nadanya di CHORD_NOTES, audio.js
+export const CHORDS = ['C', 'D', 'E', 'F', 'G', 'A', 'B', 'Cm', 'Dm', 'Em', 'Fm', 'Gm', 'Am', 'Bm'];
 
 export const MAX_PLAYERS = 10;
-
-// Semua orang masuk ke satu ruangan ini tanpa kode.
-// Isi '' untuk mengaktifkan lagi Room Code (kolom kode, Buat Kode, link per ruangan).
-export const SINGLE_ROOM = 'UTAMA';
 
 // Satu titik muncul per orang, supaya tidak bertumpuk saat baru masuk.
 export const SPAWNS = [
@@ -77,12 +75,6 @@ export const OBSTACLES = [
   { x: 868, y: 330, w: 154, h: 36 }, // meja piringan hitam
   { x: 412, y: 330, w: 92, h: 46 }, // papan gambar
 ];
-
-export const STATUSES = {
-  fokus: 'Lagi fokus',
-  sapa: 'Boleh disapa',
-  rebahan: 'Rebahan',
-};
 
 export const EMOTES = ['wave', 'coffee', 'heart', 'nod', 'sleepy', 'laugh', 'clap', 'shock', 'dance'];
 
@@ -118,6 +110,13 @@ export const VOTE_MIN_PLAYERS = 3;
 
 export const GENDERS = { l: 'Laki-laki', p: 'Perempuan' };
 
+// Gaya rambut per gender; yang pertama jadi bawaan. Bentuknya digambar di scene.js
+export const HAIRS = {
+  l: { pendek: 'Pendek', jabrik: 'Jabrik', keriting: 'Keriting', belah: 'Belah tengah' },
+  p: { panjang: 'Panjang', bob: 'Bob', kuncir: 'Kuncir kuda', kuncir2: 'Kuncir dua', cepol: 'Cepol' },
+};
+export const hairFor = (gender, hair) => (Object.hasOwn(HAIRS[gender], hair ?? '') ? hair : Object.keys(HAIRS[gender])[0]);
+
 // Tiap orang di ruangan memakai warna berbeda, jadi jumlahnya harus >= MAX_PLAYERS.
 export const COLORS = {
   '#c8553d': 'Bata',
@@ -137,8 +136,6 @@ export const COLORS = {
 export const NOTE_COLORS = ['#f6d978', '#f2a9a0', '#a9d6b8', '#a8c8ec'];
 
 export const LIMITS = { name: 16, password: 64, chat: 240, note: 120, notes: 20, history: 20 };
-
-export const CODE_PATTERN = /^[A-Z0-9]{4,10}$/;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 

@@ -1,5 +1,5 @@
 // Semua gambar ruangan: murni Canvas 2D, tanpa aset eksternal.
-import { CAT_SPOTS, PAINT, W, H, ITEM_MS, SEATS, SIP_MS, STATUSES } from './world.js';
+import { CAT_SPOTS, PAINT, W, H, ITEM_MS, SEATS, SIP_MS, VR_MS } from './world.js';
 import { ICONS } from './icons.js';
 
 const TAU = Math.PI * 2;
@@ -30,7 +30,6 @@ export const HOTSPOTS = [
   { type: 'vinyl', label: 'Pilih lagu', x: VINYL.x - 72, y: VINYL.y - 86, w: 144, h: 92 },
   { type: 'easel', label: 'Papan gambar bersama', x: EASEL.x - 50, y: EASEL.y - 122, w: 100, h: 126 },
   { type: 'board', label: 'Papan catatan', x: BOARD.x - 8, y: BOARD.y - 8, w: BOARD.w + 16, h: BOARD.h + 16 },
-  { type: 'clock', label: 'Timer fokus bersama', x: CLOCK.x - 30, y: CLOCK.y - 30, w: 60, h: 60 },
   { type: 'item', item: 'guitar', label: 'Main gitar', x: GUITAR.x - 32, y: GUITAR.y - 105, w: 64, h: 115 },
   { type: 'item', item: 'coffee', label: 'Buat kopi', x: 1082, y: 198, w: 296, h: 102 },
   { type: 'item', item: 'book', label: 'Ambil buku', x: 60, y: 66, w: 215, h: 268 },
@@ -606,10 +605,10 @@ function drawSofa(c) {
   c.restore();
 }
 
-function drawBean(c, seat, color, taken) {
+function drawBean(c, seat, color, dent) {
   const { x, y, dir } = seat;
   const lean = dir === 'left' ? 1 : dir === 'right' ? -1 : 0;
-  const top = taken ? 40 : 50; // penyok saat diduduki
+  const top = 50 - 10 * dent; // penyok saat diduduki, 0-1
   oval(c, x, y + 6, 52, 14, 'rgba(0,0,0,.32)');
   c.beginPath();
   c.moveTo(x - 48, y - 4);
@@ -618,7 +617,7 @@ function drawBean(c, seat, color, taken) {
   c.bezierCurveTo(x + 40, y + 13, x - 40, y + 13, x - 48, y - 4);
   c.fillStyle = color;
   c.fill();
-  oval(c, x - lean * 10, y - 15, 32, taken ? 11 : 9, shade(color, -0.2));
+  oval(c, x - lean * 10, y - 15, 32, 9 + 2 * dent, shade(color, -0.2));
   strokePath(c, shade(color, 0.22), 1.6, () => {
     c.moveTo(x + lean * 18, y - top + 2);
     c.quadraticCurveTo(x + 34 + lean * 8, y - 30, x + 37, y + 1);
@@ -721,17 +720,12 @@ function drawLantern(c, t) {
   box(c, x - 14, y - 6, 28, 7, 2, '#3b303c');
 }
 
-/** Jam dinding: waktu lokal, dengan cincin yang terisi saat timer fokus berjalan. */
-function drawClock(c, timer) {
+/** Jam dinding: waktu lokal. */
+function drawClock(c) {
   const { x, y, r } = CLOCK;
   oval(c, x + 2, y + 4, r + 4, r + 4, 'rgba(0,0,0,.25)');
   oval(c, x, y, r + 4, r + 4, '#6d4630');
   oval(c, x, y, r, r, '#f4e6cd');
-  if (timer) {
-    strokePath(c, timer.phase === 'focus' ? '#d9643f' : '#4f9a83', 6, () => {
-      c.arc(x, y, r - 3.5, -Math.PI / 2, -Math.PI / 2 + TAU * Math.max(0.002, timer.progress));
-    });
-  }
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * TAU;
     oval(c, x + Math.sin(a) * (r - 9), y - Math.cos(a) * (r - 9), 1.1, 1.1, '#6d4630');
@@ -817,19 +811,208 @@ function drawTable(c, lamp, t, game) {
   c.fill();
 }
 
+/* ---------- Rambut ---------- */
+
+const HAIR = '#46302e';
+const HAIR_LIGHT = '#6b4a42';
+const SKIN = '#f3cfae';
+const SHORT_HAIR = ['pendek', 'jabrik', 'keriting', 'belah']; // telinga dan tengkuk terlihat
+
+/** Rambut yang jatuh lurus di sekitar kepala sampai `end`. */
+function hairFall(c, hy, half, end) {
+  c.beginPath();
+  c.moveTo(-half + 2, hy - 4);
+  c.lineTo(half - 2, hy - 4);
+  c.quadraticCurveTo(half + 2, hy + end * 0.6, half - 1, hy + end - 4);
+  c.quadraticCurveTo(0, hy + end + 5, -half + 1, hy + end - 4);
+  c.quadraticCurveTo(-half - 2, hy + end * 0.6, -half + 2, hy - 4);
+  c.fillStyle = HAIR;
+  c.fill();
+}
+
+/** Seikat rambut dari (x, y), menjuntai ke arah `out`, dengan ikat sewarna baju. */
+function hairTail(c, x, y, out, len, sway, tie) {
+  c.beginPath();
+  c.moveTo(x, y - 5);
+  c.bezierCurveTo(x + out * 15, y - 4, x + out * 15 + sway, y + len * 0.6, x + out * 5 + sway, y + len);
+  c.bezierCurveTo(x - out * 2 + sway, y + len * 0.7, x + out * 1, y + len * 0.4, x, y + 5);
+  c.closePath();
+  c.fillStyle = HAIR;
+  c.fill();
+  oval(c, x + out * 1.5, y, 3.4, 5, tie);
+}
+
+/** Bagian rambut di belakang badan (atau di atas badan saat avatar membelakangi layar). */
+function drawHairBehind(c, p, hy, side, back, sway) {
+  if (p.hair === 'panjang') hairFall(c, hy, 21, back ? 37 : 33);
+  else if (p.hair === 'bob') hairFall(c, hy, 22, 17);
+  else if (p.hair === 'kuncir' && !back) hairTail(c, side ? -side * 16 : 13, hy - 10, -side || 1, 36, sway, p.color);
+  else if (p.hair === 'kuncir2' && !back) {
+    for (const s of [-1, 1]) if (s !== side) hairTail(c, s * 17, hy + 3, s, 27, sway, p.color);
+  }
+}
+
+/** Bagian yang menempel di kepala: batok rambut, lalu wajah menyembul dari depannya. */
+function drawHead(c, p, hy, side, back, sway) {
+  const short = SHORT_HAIR.includes(p.hair);
+  const fx = side * 5;
+  oval(c, side * 2, hy + 1, 18.5, 17, SKIN);
+  if (p.hair === 'cepol') {
+    oval(c, -side * 6, hy - 20, 9, 8, HAIR);
+    strokePath(c, HAIR_LIGHT, 1.6, () => c.arc(-side * 6, hy - 20, 4.5, 3.5, 5.6));
+  }
+  if (p.hair === 'keriting') {
+    for (let i = 0; i <= 8; i++) {
+      const a = Math.PI * (0.93 + (i / 8) * 1.14);
+      oval(c, Math.cos(a) * 18, hy - 3 + Math.sin(a) * 17, 7.5, 7.5, HAIR);
+    }
+  }
+  if (p.hair === 'jabrik') {
+    c.beginPath();
+    c.moveTo(-20, hy);
+    for (const [x, y] of [[-24, -11], [-17, -12], [-18, -23], [-9, -18], [-5, -28], [2, -19], [10, -27], [12, -17], [21, -20], [18, -10], [24, -7], [20, 0]]) c.lineTo(x, hy + y);
+    c.closePath();
+    c.lineJoin = 'round';
+    c.lineWidth = 2;
+    c.strokeStyle = c.fillStyle = HAIR;
+    c.fill();
+    c.stroke();
+  }
+
+  // Batok rambut; yang pendek berhenti di atas telinga atau tengkuk
+  c.save();
+  if (short) {
+    c.beginPath();
+    c.rect(-30, hy - 40, 60, back ? 52 : 43);
+    c.clip();
+  }
+  oval(c, 0, hy - 2, 20.5, 20, HAIR);
+  c.restore();
+  if (short || p.hair === 'kuncir' || p.hair === 'cepol') {
+    for (const s of [-1, 1]) if (!side || back) oval(c, s * 19, hy + 4, 3.2, 4.2, SKIN);
+  }
+
+  if (back) {
+    strokePath(c, HAIR_LIGHT, 2, () => c.arc(0, hy - 2, 14.5, -2.5, -1.3));
+    if (p.hair === 'kuncir') {
+      c.beginPath();
+      c.moveTo(-6, hy - 9);
+      c.bezierCurveTo(-13, hy + 8, -8 + sway, hy + 24, sway, hy + 32);
+      c.bezierCurveTo(8 + sway, hy + 24, 13, hy + 8, 6, hy - 9);
+      c.fillStyle = HAIR;
+      c.fill();
+      strokePath(c, HAIR_LIGHT, 1.6, () => { c.moveTo(-3, hy + 1); c.quadraticCurveTo(-5, hy + 12, -2 + sway, hy + 22); });
+      oval(c, 0, hy - 8, 7, 3.6, p.color);
+    } else if (p.hair === 'kuncir2') {
+      strokePath(c, HAIR_LIGHT, 1.4, () => { c.moveTo(0, hy - 18); c.lineTo(0, hy + 14); });
+      for (const s of [-1, 1]) hairTail(c, s * 17, hy + 5, s, 27, sway, p.color);
+    }
+    return;
+  }
+
+  oval(c, fx, hy + 2.5, 16, 14.5, SKIN);
+  if (side && (short || p.hair === 'kuncir' || p.hair === 'cepol')) oval(c, -side * 9, hy + 5, 3.2, 4.2, '#e8bb96');
+  if (p.hair === 'panjang') {
+    // Sebagian jatuh di depan bahu
+    for (const s of [-1, 1]) {
+      if (s === side) continue;
+      c.beginPath();
+      c.moveTo(s * 20, hy + 2);
+      c.quadraticCurveTo(s * 21, hy + 20, s * 15, hy + 36);
+      c.quadraticCurveTo(s * 9, hy + 32, s * 11, hy + 20);
+      c.quadraticCurveTo(s * 15, hy + 13, s * 16, hy + 4);
+      c.fillStyle = HAIR;
+      c.fill();
+    }
+  }
+  drawFringe(c, p.hair, fx, hy, side || 1);
+  strokePath(c, HAIR_LIGHT, 2, () => c.arc(0, hy - 2, 15.5, -2.4, -1.5));
+}
+
+function drawFringe(c, hair, fx, hy, lean) {
+  const at = (x, y) => [fx + x * lean, hy + y];
+  c.fillStyle = HAIR;
+  if (hair === 'keriting') {
+    for (const [x, y, r] of [[-13, -5, 5.5], [-6, -8.5, 6], [2, -9, 6], [9, -7.5, 5.5], [14, -4, 4.5]]) oval(c, ...at(x, y), r, r, HAIR);
+    return;
+  }
+  c.beginPath();
+  c.moveTo(...at(-16.5, 2));
+  c.quadraticCurveTo(...at(-15, -14), ...at(0, -14.5));
+  c.quadraticCurveTo(...at(15, -14), ...at(16.5, 2));
+  if (hair === 'jabrik') {
+    for (const [x, y] of [[13, -6], [10, -1.5], [6, -7.5], [2, -2.5], [-2, -8], [-7, -2], [-11, -7]]) c.lineTo(...at(x, y));
+  } else if (hair === 'bob' || hair === 'kuncir2') {
+    // Poni rata
+    c.quadraticCurveTo(...at(14.5, -2), ...at(13, -4));
+    c.quadraticCurveTo(...at(0, -1.5), ...at(-13, -4));
+  } else if (hair === 'panjang' || hair === 'cepol' || hair === 'belah') {
+    // Belah tengah
+    c.quadraticCurveTo(...at(12, -7), ...at(1, -12));
+    c.quadraticCurveTo(...at(-11, -8), ...at(-16.5, 2));
+  } else {
+    // Menyamping
+    c.quadraticCurveTo(...at(12, -8), ...at(7, -10));
+    c.quadraticCurveTo(...at(-2, -2), ...at(-13, -3.5));
+  }
+  c.closePath();
+  c.fill();
+}
+
+const smooth = (v) => {
+  const f = Math.max(0, Math.min(1, v));
+  return f * f * (3 - 2 * f);
+};
+
+/** Tahap memasang kacamata VR, 0 = belum dipakai, 1 = terpasang; melepas adalah gerakan yang sama dibalik. */
+function vrStage(p, now) {
+  const on = p.channel === 'meeting';
+  const f = p.vrMove ? Math.max(0, Math.min(1, (now - p.vrMove.at) / VR_MS)) : 1;
+  return on ? f : 1 - f;
+}
+
+/**
+ * Kacamata VR, tanda bahwa orangnya sedang di ruang meeting, berpusat di (x, y).
+ * strap: 0-1, tali di kepala; layarnya ikut menyala saat talinya terpasang.
+ */
+function drawVrGoggles(c, { x, y, hy, back, alpha, strap, t }) {
+  c.save();
+  c.globalAlpha = strap;
+  strokePath(c, '#2b2733', 4.5, () => { c.moveTo(-19.5, hy - 2.5); c.quadraticCurveTo(0, hy + (back ? 1 : -4), 19.5, hy - 2.5); });
+  if (back) {
+    box(c, -5, hy - 4.5, 10, 7.5, 2.5, '#e9e4ee');
+    c.restore();
+    return;
+  }
+  c.globalAlpha = alpha;
+  c.translate(x, y);
+  box(c, -14, -6, 28, 14.5, 6, '#b9b2c4');
+  box(c, -14, -7, 28, 14, 6, '#f1edf5');
+  box(c, -11, -4, 22, 8.5, 4, '#2b2733');
+  const pulse = (0.55 + 0.35 * Math.sin(t * 2.4)) * strap;
+  strokePath(c, `rgba(120,220,255,${pulse})`, 1.8, () => { c.moveTo(-7, 1.6); c.lineTo(7, 1.6); });
+  strokePath(c, 'rgba(255,255,255,.35)', 1.5, () => { c.moveTo(-8, -1.6); c.lineTo(-3, -1.6); });
+  c.restore();
+}
+
 /* ---------- Avatar ---------- */
 
-/** Digambar relatif ke titik kaki (0,0). `p` = { gender, color, dir, status, seat, walk, moving, emote, speaking, talk } */
+const SEAT_LIFT = { chair: 14, stool: 27, sofa: 19, bean: 6 }; // tinggi dudukan
+
+/** Digambar relatif ke titik kaki (0,0). `p` = { gender, hair, color, channel, dir, seat, walk, moving, emote, speaking, talk } */
 export function drawAvatar(c, p, t) {
   const main = p.color;
   const dark = shade(main, -0.22);
-  const deep = shade(main, -0.42);
+  const light = shade(main, 0.3);
   const seated = Boolean(p.seat);
   const side = p.dir === 'left' ? -1 : p.dir === 'right' ? 1 : 0;
   const back = p.dir === 'up' && !seated;
   const dancing = p.emote?.type === 'dance' && !p.moving;
-  const swing = p.moving ? Math.sin(p.walk) : dancing && !p.seat ? Math.sin(t * 7) : 0;
-  const bob = p.moving ? Math.abs(Math.cos(p.walk)) * 3 : Math.sin(t * 2 + p.color.charCodeAt(2)) * 0.8;
+  // Langkah dan emote membesar lalu mereda, supaya tidak mulai atau berhenti mendadak
+  const stride = p.stride ?? (p.moving ? 1 : 0);
+  const mood = p.emote ? smooth(Math.min(t * 1000 - p.emote.at, p.emote.until - t * 1000) / 250) : 0;
+  const swing = Math.sin(p.walk) * stride + (dancing && !p.seat ? Math.sin(t * 7) * mood : 0);
+  const bob = Math.abs(Math.cos(p.walk)) * 3 * stride + Math.sin(t * 2 + p.color.charCodeAt(2)) * 0.8 * (1 - stride);
   const emote = p.emote?.type;
   const kind = SEATS[p.seat]?.kind;
   const busy = p.petting || p.itemMoving || ['wave', 'clap', 'shock', 'dance'].includes(emote) || back;
@@ -844,11 +1027,11 @@ export function drawAvatar(c, p, t) {
   const cupY = -33 - sip * 13;
   const strum = p.strumUntil > t * 1000 ? Math.sin(t * 34) * 5 : 0;
   const talk = p.talk > 0.02 ? p.talk : 0; // 0-1, keras suara di voice chat
-  const nod = emote === 'nod' ? Math.abs(Math.sin(t * 7)) * 5 : -talk * 1.8;
+  const nod = emote === 'nod' ? Math.abs(Math.sin(t * 7)) * 5 * mood : -talk * 1.8;
 
   c.save();
   if (seated) {
-    c.translate(0, -{ chair: 14, stool: 27, sofa: 19, bean: 6 }[kind]);
+    c.translate(0, -SEAT_LIFT[kind]);
     if (kind === 'bean') {
       // Rebahan: badan bersandar ke belakang, kaki selonjor
       c.rotate(-side * 0.26);
@@ -866,15 +1049,19 @@ export function drawAvatar(c, p, t) {
   }
   c.translate(0, -bob);
   if (dancing) {
-    c.rotate(Math.sin(t * 7) * 0.12);
-    c.translate(0, -Math.abs(Math.sin(t * 7)) * 5);
+    c.rotate(Math.sin(t * 7) * 0.12 * mood);
+    c.translate(0, -Math.abs(Math.sin(t * 7)) * 5 * mood);
   } else if (emote === 'laugh') c.translate(0, Math.sin(t * 28) * 1.3);
   else if (emote === 'shock') {
     const f = (t * 1000 - p.emote.at) / 280;
     if (f > 0 && f < 1) c.translate(0, -Math.sin(f * Math.PI) * 15);
   }
 
-  // Badan hoodie
+  const hy = -62 + nod;
+  const sway = Math.sin(t * 1.8) * 1.2 - side * (p.moving ? 4 : 0) + (side ? 0 : swing * 2);
+  if (!back) drawHairBehind(c, p, hy, side, back, sway);
+
+  // Sweter
   c.beginPath();
   c.moveTo(-15, -47);
   c.quadraticCurveTo(-23, -30, -20, -13);
@@ -883,12 +1070,11 @@ export function drawAvatar(c, p, t) {
   c.closePath();
   c.fillStyle = main;
   c.fill();
-  if (!back) {
-    c.fillStyle = dark;
-    c.beginPath();
-    c.roundRect(-10 + side * 5, -27, 20, 12, [7, 7, 3, 3]);
-    c.fill();
-  }
+  c.save();
+  c.clip();
+  for (const y of [-33, -27]) strokePath(c, light, 2.6, () => { c.moveTo(-24, y); c.quadraticCurveTo(side * 6, y + 5, 24, y); });
+  strokePath(c, dark, 5, () => { c.moveTo(-22, -13.5); c.quadraticCurveTo(0, -7.5, 22, -13.5); }); // karet bawah
+  c.restore();
 
   // Gitar di tangan dan yang sedang berpindah memakai jalur gambar yang sama, jadi tidak ada lompatan
   const guitarMoving = p.itemMoving && p.itemMove.item === 'guitar';
@@ -906,15 +1092,25 @@ export function drawAvatar(c, p, t) {
     c.restore();
   }
 
+  // Kacamata VR: dipegang di depan dada, diangkat ke mata, lalu tangannya turun lagi
+  const vr = vrStage(p, t * 1000);
+  const vrLift = smooth((vr - 0.2) / 0.5);
+  const vrGrip = smooth(vr / 0.2) * (1 - smooth((vr - 0.74) / 0.26));
+  const vrX = side * (11 - 3 * vrLift);
+  const vrY = -31 + (hy - 2 + 31) * vrLift - Math.sin(vrLift * Math.PI) * 2;
+
   // Lengan
-  c.lineCap = 'round';
-  c.lineWidth = 10;
-  c.strokeStyle = dark;
+  const armDt = t - (p.arms?.t ?? -1);
+  const armK = armDt < 0 || armDt > 0.15 ? 1 : 1 - Math.exp(-26 * armDt);
+  if (p.arms) p.arms.t = t;
+  const raised = []; // tangan yang sedang di depan wajah, digambar setelah kepala
+  const drawArm = (s, hand) => {
+    strokePath(c, dark, 10, () => { c.moveTo(s * 16, -40); c.lineTo(...hand); });
+    oval(c, hand[0], hand[1], 4.6, 4.6, '#efc6a2');
+  };
   const petSide = p.petting ? side || Math.sign(p.pet.spot.handX - p.x) : 0;
   for (const s of [-1, 1]) {
     if (s === petSide) continue; // digambar oleh drawPetArm
-    c.beginPath();
-    c.moveTo(s * 16, -40);
     let hand = [s * 21, -20 + s * swing * 3];
     if (emote === 'wave' && s === (side || 1)) hand = [s * 30 + Math.sin(t * 12) * 5, -66];
     else if (dancing) hand = [s * 27, -52 - Math.sin(t * 7) * s * 14];
@@ -928,9 +1124,16 @@ export function drawAvatar(c, p, t) {
     else if (item === 'coffee' && s === front) hand = [cupX, cupY + 3];
     else if (kind === 'chair') hand = [side * 21 + s * 4, -27];
     else if (seated) hand = [s * 13, -19];
-    c.lineTo(...hand);
-    c.stroke();
-    oval(c, hand[0], hand[1], 4.6, 4.6, '#efc6a2');
+    if (vrGrip) {
+      const hold = back ? [s * 20, vrY + 2] : [vrX + s * 15, vrY + 1.5];
+      hand = hand.map((v, i) => v + (hold[i] - v) * vrGrip);
+    }
+    if (p.arms) {
+      const last = p.arms[s] ?? hand; // tangan menyusul posisinya, tidak berpindah seketika
+      hand = p.arms[s] = hand.map((v, i) => last[i] + (v - last[i]) * armK);
+    }
+    if (vrGrip && !back && hand[1] < -38) raised.push([s, hand]);
+    else drawArm(s, hand);
   }
 
   if (item === 'book') {
@@ -952,46 +1155,14 @@ export function drawAvatar(c, p, t) {
   // Dari belakang, gitar tersandang di punggung (bukan menghilang)
   if (back && p.item === 'guitar' && !p.itemMoving) drawGuitarAt(c, { x: -5, y: -24, turn: -0.95, size: 1 });
 
-  // Kepala + tudung
-  const hy = -62 + nod;
-  oval(c, 0, hy + 14, 16, 7, deep);
-  c.beginPath();
-  c.moveTo(-23, hy + 4);
-  c.bezierCurveTo(-25, hy - 20, -9, hy - 27, 0, hy - 26);
-  c.bezierCurveTo(9, hy - 27, 25, hy - 20, 23, hy + 4);
-  c.bezierCurveTo(21, hy + 19, -21, hy + 19, -23, hy + 4);
-  c.fillStyle = main;
-  c.fill();
+  // Leher & kerah, lalu kepala
+  box(c, side * 2 - 6, hy + 12, 12, 8, 3, '#e3b48e');
+  strokePath(c, dark, 4.5, () => { c.moveTo(side * 2 - 9, -46); c.quadraticCurveTo(side * 3, -40, side * 2 + 9, -46); });
+  if (back) drawHairBehind(c, p, hy, side, back, sway);
+  drawHead(c, p, hy, side, back, sway);
   if (!back) {
-    const fx = side * 6;
-    const long = p.gender === 'p';
-    if (long) {
-      // Rambut panjang keluar dari tudung, jatuh di depan bahu
-      for (const s of [-1, 1]) {
-        if (s === side) continue;
-        c.beginPath();
-        c.moveTo(fx + s * 9, hy + 4);
-        c.quadraticCurveTo(fx + s * 21, hy + 14, fx + s * 15, hy + 34);
-        c.quadraticCurveTo(fx + s * 9, hy + 36, fx + s * 7, hy + 30);
-        c.quadraticCurveTo(fx + s * 10, hy + 18, fx + s * 4, hy + 10);
-        c.closePath();
-        c.fillStyle = '#4a2f2c';
-        c.fill();
-      }
-    }
-    oval(c, fx, hy, 17.5, 16, deep);
-    oval(c, fx, hy + 1.5, 15, 13.5, '#f3cfae');
-    // Poni
-    c.beginPath();
-    c.moveTo(fx - 14.5, hy - 1);
-    c.quadraticCurveTo(fx - 12, hy - 14, fx, hy - 13);
-    c.quadraticCurveTo(fx + 12, hy - 14, fx + 14.5, hy - 1);
-    c.quadraticCurveTo(fx + 6, hy - 8, fx - 1, hy - 5);
-    c.quadraticCurveTo(fx - 8, hy - 7, fx - 14.5, hy - 1);
-    c.fillStyle = long ? '#4a2f2c' : '#3c2a2c';
-    c.fill();
-    const ex = fx + side * 3;
-    const closed = sip > 0.6 || p.status === 'rebahan' || emote === 'sleepy' || (t + p.color.charCodeAt(3)) % 4.2 < 0.13;
+    const ex = side * 8;
+    const closed = sip > 0.6 || emote === 'sleepy' || (t + p.color.charCodeAt(3)) % 4.2 < 0.13;
     c.strokeStyle = c.fillStyle = '#33232a';
     c.lineWidth = 1.8;
     for (const s of [-1, 1]) {
@@ -1009,7 +1180,7 @@ export function drawAvatar(c, p, t) {
       } else {
         oval(c, ex + s * 5.5, hy + 2.5, 2, 2.6, '#33232a');
       }
-      if (long && !closed) strokePath(c, '#33232a', 1.3, () => { c.moveTo(ex + s * 7, hy + 1); c.lineTo(ex + s * 9.4, hy - 0.8); });
+      if (p.gender === 'p' && !closed) strokePath(c, '#33232a', 1.3, () => { c.moveTo(ex + s * 7, hy + 1); c.lineTo(ex + s * 9.4, hy - 0.8); });
       if (p.gender === 'l') strokePath(c, '#3c2a2c', 1.7, () => { c.moveTo(ex + s * 3.4, hy - 2.6); c.lineTo(ex + s * 7.6, hy - 2.9); });
       oval(c, ex + s * 9, hy + 7.5, 2.8, 1.7, 'rgba(225,110,100,.45)');
     }
@@ -1025,15 +1196,10 @@ export function drawAvatar(c, p, t) {
       c.arc(ex, hy + 6.5, 2.4, 0.3, Math.PI - 0.3);
       c.stroke();
     }
-    // Tali hoodie
-    c.strokeStyle = '#f4eadb';
-    c.lineWidth = 1.7;
-    for (const s of [-1, 1]) {
-      c.beginPath();
-      c.moveTo(fx * 0.6 + s * 5, -44);
-      c.lineTo(fx * 0.6 + s * 6, -34);
-      c.stroke();
-    }
+  }
+  if (vr) {
+    drawVrGoggles(c, { x: vrX, y: vrY, hy, back, alpha: smooth((vr - 0.08) / 0.14), strap: smooth((vr - 0.62) / 0.18), t });
+    for (const [s, hand] of raised) drawArm(s, hand);
   }
   if (item === 'coffee') {
     const cx = cupX;
@@ -1054,19 +1220,6 @@ export function drawAvatar(c, p, t) {
       strokePath(c, '#fff3df', 2.4, () => c.arc(s * 24, hy + 5, 7 + i * 6, s > 0 ? -0.65 : Math.PI - 0.65, s > 0 ? 0.65 : Math.PI + 0.65));
     }
     c.globalAlpha = 1;
-  }
-  // "Lagi fokus" = pakai headphone
-  if (p.status === 'fokus') {
-    c.strokeStyle = '#2a2531';
-    c.lineWidth = 4.5;
-    c.beginPath();
-    c.arc(0, hy - 2, 24, Math.PI * 1.03, Math.PI * 1.97);
-    c.stroke();
-    for (const s of [-1, 1]) {
-      if (s === side) continue;
-      box(c, s * 23 - 5, hy - 8, 10, 18, 5, '#2a2531');
-      box(c, s * 25 - 2, hy - 4, 4, 10, 2, '#e8b56a');
-    }
   }
   c.restore();
 }
@@ -1117,35 +1270,25 @@ function drawHint(c, h, k, min, max) {
   c.restore();
 }
 
-const STATUS_DOT = { fokus: '#f0a35e', sapa: '#8fd08c', rebahan: '#9db4f0' };
-
-function drawLabels(c, p, now, k) {
+function drawLabels(c, p, look, now, k) {
   c.save();
-  c.translate(p.x, p.y - ({ chair: 110, stool: 123, sofa: 115, bean: 101 }[SEATS[p.seat]?.kind] ?? 97));
+  c.translate(look.x, look.y - look.label);
   c.scale(k, k);
   c.textAlign = 'center';
   c.textBaseline = 'middle';
 
-  const status = STATUSES[p.status] ?? '';
   c.font = `700 14px ${FONT}`;
-  const nameW = c.measureText(p.name).width;
-  c.font = `500 11.5px ${FONT}`;
-  const statusW = c.measureText(status).width + 12;
-  const w = Math.max(nameW, statusW) + 20;
-  box(c, -w / 2, -34, w, 36, 11, 'rgba(24,18,32,.8)');
-  c.fillStyle = '#d5c8d3';
-  c.fillText(status, 6, -9);
-  oval(c, 6 - statusW / 2 - 1, -9.5, 3.2, 3.2, STATUS_DOT[p.status]);
-  c.font = `700 14px ${FONT}`;
+  const w = c.measureText(p.name).width + 20;
+  box(c, -w / 2, -23, w, 25, 10, 'rgba(24,18,32,.8)');
   c.fillStyle = '#fff4e4';
-  c.fillText(p.name, 0, -23);
+  c.fillText(p.name, 0, -10);
   if (p.voice) {
-    const x = w / 2 + 3;
-    if (p.speaking) oval(c, x, -31, 13.5, 13.5, '#fff4e4');
-    oval(c, x, -31, 11, 11, p.voice === 'muted' ? '#6b5a68' : p.speaking ? '#3f9a52' : '#4d7a57');
-    drawIcon(c, p.voice === 'muted' ? 'micOff' : 'mic', x, -31, 15, '#fff4e4');
+    const x = w / 2 + 10;
+    if (p.speaking) oval(c, x, -20, 13.5, 13.5, '#fff4e4');
+    oval(c, x, -20, 11, 11, p.voice === 'muted' ? '#6b5a68' : p.speaking ? '#3f9a52' : '#4d7a57');
+    drawIcon(c, p.voice === 'muted' ? 'micOff' : 'mic', x, -20, 15, '#fff4e4');
   }
-  let y = -40;
+  let y = -29;
 
   if (p.bubble) {
     const age = now - p.bubble.at;
@@ -1200,6 +1343,8 @@ export function createScene(canvas) {
   const view = { w: 1, h: 1, dpr: 1, scale: 1, camX: W / 2, camY: 430, bottomInset: 0 };
   let inset = 0; // mengikuti bottomInset pelan-pelan supaya ruangan tidak melompat
   let lastState = null;
+  const looks = new Map(); // id orang -> tampilan yang sedang bergerak menuju keadaan sebenarnya
+  const dents = {}; // bean bag -> seberapa penyok (0-1)
   const rain = Array.from({ length: 95 }, () => ({
     x: Math.random(), y: Math.random(), v: 0.9 + Math.random() * 0.8, len: 10 + Math.random() * 14,
   }));
@@ -1246,16 +1391,39 @@ export function createScene(canvas) {
     if (changed && lastState) render(lastState, 1e-6, performance.now()); // jangan tampilkan kanvas kosong
   }
 
+  const clampX = (x) => {
+    const half = view.w / view.scale / 2;
+    return half * 2 >= W ? W / 2 : Math.max(half, Math.min(W - half, x));
+  };
+  const clampY = (y) => {
+    const half = (view.h - inset) / view.scale / 2;
+    return Math.max(half, Math.min(H - half, y));
+  };
+
+  /** Geser pandangan sejauh jari bergerak (px layar). Kembali mengikuti avatar begitu ia berpindah tempat. */
+  let pan = null; // { x, y, from: titik yang diikuti kamera saat mulai digeser }
+  function panBy(dx, dy) {
+    pan = {
+      x: clampX(view.camX - dx / view.scale),
+      y: clampY(view.camY - dy / view.scale),
+      from: pan?.from ?? null,
+    };
+    view.camX = pan.x;
+    view.camY = pan.y;
+  }
+
   function moveCamera(target, dt) {
-    const halfW = view.w / view.scale / 2;
     inset += (view.bottomInset - inset) * (dt === 0 ? 1 : 1 - Math.exp(-7 * dt));
     const visibleH = (view.h - inset) / view.scale;
-    const limit = (v, half, size) => (half * 2 >= size ? size / 2 : Math.max(half, Math.min(size - half, v)));
-    const tx = limit(target.x, halfW, W);
+    if (pan) {
+      pan.from ??= { x: target.x, y: target.y };
+      if (Math.hypot(target.x - pan.from.x, target.y - pan.from.y) > 1) pan = null;
+    }
     // Tampilkan bagian atas ruangan selama kaki avatar masih terlihat di atas tombol bawah.
     // Saat duduk (sering dengan keyboard HP terbuka) beri ruang untuk bubble di atas kepala.
     const margin = target.seated ? 20 : visibleH > 600 ? 40 : visibleH * 0.35;
-    const ty = Math.max(visibleH / 2, Math.min(H - visibleH / 2, target.y + margin - visibleH / 2));
+    const tx = clampX(pan ? pan.x : target.x);
+    const ty = clampY(pan ? pan.y : target.y + margin - visibleH / 2);
     const k = dt === 0 ? 1 : 1 - Math.exp(-5 * dt);
     view.camX += (tx - view.camX) * k;
     view.camY += (ty - view.camY) * k;
@@ -1475,7 +1643,55 @@ export function createScene(canvas) {
     Object.assign(HOTSPOTS[0], { x: cat.x - 75, y: cat.y - 60 });
   }
 
-  /** Satu frame. `s` = { players, notes, tableFull, timer, sky, paint, playing, game, dimTarget, target, focus } */
+  const LABEL_HEIGHT = { chair: 110, stool: 123, sofa: 115, bean: 101 };
+  const HOP_MS = 380;
+  const POP_MS = 300;
+  const liftOf = (seat) => SEAT_LIFT[SEATS[seat]?.kind] ?? 0;
+
+  /** Perbarui tampilan seseorang: lompatan kecil saat duduk / berdiri, muncul, dan ganti rambut. */
+  function updateLook(p, dt, now) {
+    let look = looks.get(p.id);
+    if (!look) {
+      look = { bornAt: now, seat: p.seat, dir: p.dir, hair: p.hair, hairAt: -1e6, hop: null, arms: {}, label: LABEL_HEIGHT[SEATS[p.seat]?.kind] ?? 97 };
+      looks.set(p.id, look);
+    }
+    look.p = p;
+    look.goneAt = null;
+    if (look.seat !== p.seat) {
+      look.hop = { at: now, x: look.x - p.x, y: look.y - p.y, lift: look.lift, seat: look.seat, dir: look.dir };
+      look.seat = p.seat;
+    }
+    if (look.hair !== p.hair) Object.assign(look, { hair: p.hair, hairAt: now });
+
+    const f = look.hop ? Math.min(1, (now - look.hop.at) / HOP_MS) : 1;
+    if (f === 1) look.hop = null;
+    const { hop } = look;
+    const e = smooth(f);
+    const early = hop && f < 0.45; // posenya baru berganti di puncak lompatan
+    look.pose = early ? hop.seat : p.seat;
+    look.dir = early ? hop.dir : p.dir;
+    look.x = p.x + (hop ? hop.x * (1 - e) : 0);
+    look.y = p.y + (hop ? hop.y * (1 - e) : 0);
+    look.lift = hop ? hop.lift + (liftOf(p.seat) - hop.lift) * e : liftOf(p.seat);
+    look.rise = look.lift - liftOf(look.pose) + Math.sin(f * Math.PI) * 11;
+    look.label += ((LABEL_HEIGHT[SEATS[p.seat]?.kind] ?? 97) - look.label) * (1 - Math.exp(-12 * dt));
+    return look;
+  }
+
+  function drawPerson(look, t, now) {
+    const { p } = look;
+    const size = look.goneAt === null ? smooth((now - look.bornAt) / POP_MS) : 1 - smooth((now - look.goneAt) / POP_MS);
+    if (size < 0.02) return;
+    const h = Math.min(1, (now - look.hairAt) / 450);
+    const boing = Math.sin(h * Math.PI * 3) * 0.09 * (1 - h);
+    c.save();
+    c.translate(look.x, look.y - look.rise);
+    c.scale(size * (1 - boing), size * (1 + boing));
+    drawAvatar(c, { ...p, seat: look.pose, dir: look.dir, arms: look.arms }, t);
+    c.restore();
+  }
+
+  /** Satu frame. `s` = { players, notes, tableFull, sky, paint, playing, game, dimTarget, target, focus } */
   function render(s, dt, now) {
     lastState = s;
     const t = now / 1000;
@@ -1498,6 +1714,17 @@ export function createScene(canvas) {
     else if (guitarHeld) guitarAlpha = 0;
     else guitarAlpha = Math.min(1, guitarAlpha + dt * 2);
     const petters = s.players.filter((p) => p.petting);
+    const here = new Set(s.players.map((p) => p.id));
+    for (const p of s.players) updateLook(p, dt, now);
+    for (const [id, look] of looks) {
+      if (here.has(id)) continue;
+      look.goneAt ??= now; // mengecil dulu sebelum benar-benar hilang
+      if (now - look.goneAt > POP_MS) looks.delete(id);
+    }
+    for (const id of Object.keys(BEAN_COLORS)) {
+      const taken = s.players.some((p) => p.seat === id) ? 1 : 0;
+      dents[id] = (dents[id] ?? taken) + (taken - (dents[id] ?? taken)) * (1 - Math.exp(-9 * dt));
+    }
     cat.press += ((petters.length ? 1 : 0) - cat.press) * (1 - Math.exp(-9 * dt));
 
     c.setTransform(1, 0, 0, 1, 0, 0);
@@ -1510,7 +1737,7 @@ export function createScene(canvas) {
 
     c.drawImage(base, 0, 0, W, DRAW_H);
     drawWindow(dt, t);
-    drawClock(c, s.timer);
+    drawClock(c);
     drawStringLights(t);
     drawNotes(s.notes);
 
@@ -1531,7 +1758,7 @@ export function createScene(canvas) {
       ...Object.entries(SEATS).filter(([, seat]) => seat.kind === 'stool').map(([, seat]) => (
         { y: seat.y - 1, draw: () => drawStool(c, seat.x, seat.y) })),
       ...Object.entries(BEAN_COLORS).map(([id, color]) => (
-        { y: SEATS[id].y - 1, draw: () => drawBean(c, SEATS[id], color, s.players.some((p) => p.seat === id)) })),
+        { y: SEATS[id].y - 1, draw: () => drawBean(c, SEATS[id], color, dents[id]) })),
       { y: GUITAR.y, draw: () => drawGuitarStand(c, guitarMoving ? 0 : guitarAlpha) },
       { y: LANTERN.y, draw: () => drawLantern(c, t) },
       { y: 556, draw: () => { drawChair(c, 'left'); drawChair(c, 'right'); } },
@@ -1542,14 +1769,11 @@ export function createScene(canvas) {
       { y: cat.y + 15, draw: () => { drawCat(c, t, now, cat); for (const p of petters) drawPetArm(c, p, t); } },
       { y: 768, draw: () => drawPlant(c, 1346, 768, 1.3, t, 2) },
       { y: 770, draw: () => drawPlant(c, 66, 770, 1.2, t, 4) },
-      ...s.players.map((p) => ({
-        y: p.seat ? SEATS[p.seat].y : p.y,
+      ...[...looks.values()].map((look) => ({
+        y: look.pose ? SEATS[look.pose].y : look.y,
         draw: () => {
-          c.save();
-          c.translate(p.x, p.y);
-          drawAvatar(c, p, t);
-          c.restore();
-          if (p.itemMoving) drawMovingItem(c, p, now);
+          drawPerson(look, t, now);
+          if (look.p.itemMoving && look.goneAt === null) drawMovingItem(c, look.p, now);
         },
       })),
     ].sort((a, b) => a.y - b.y);
@@ -1558,7 +1782,7 @@ export function createScene(canvas) {
     drawLighting();
     drawHearts(dt);
     const labelScale = Math.min(1.25, Math.max(1, 1 / view.scale));
-    for (const p of [...s.players].sort((a, b) => a.y - b.y)) drawLabels(c, p, now, labelScale);
+    for (const p of [...s.players].sort((a, b) => a.y - b.y)) drawLabels(c, p, looks.get(p.id), now, labelScale);
     const min = toWorld(6, view.w <= 700 ? 112 : 64); // baris tombol atas
     const max = toWorld(view.w - 6, view.h);
     for (const h of s.hints) drawHint(c, h, labelScale, min, max);
@@ -1587,5 +1811,5 @@ export function createScene(canvas) {
     }
   }
 
-  return { view, resize, render, toWorld, petCat, strum, setCat, catWalking: () => cat.moving };
+  return { view, resize, render, toWorld, panBy, stopPan: () => { pan = null; }, petCat, strum, setCat, catWalking: () => cat.moving };
 }

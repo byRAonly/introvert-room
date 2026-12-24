@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
 import {
-  CAT_SPEED, CAT_SPOTS, CHORDS, CODE_PATTERN, COLORS, EMOTES, GENDERS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, REACTIONS, SEATS, SINGLE_ROOM, SIT_RANGE, SPAWNS, STATUSES, TRACKS, VOTE_MIN_PLAYERS, clampToFloor, findPath,
+  CAT_SPEED, CAT_SPOTS, CHORDS, COLORS, EMOTES, GENDERS, HAIRS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, REACTIONS, SEATS, SIT_RANGE, SPAWNS, TRACKS, VOTE_MIN_PLAYERS, clampToFloor, findPath, hairFor,
 } from './public/world.js';
 import { censor } from './kata-kasar.js';
 
@@ -22,7 +22,6 @@ const PORT = Number(process.env.PORT) || 3000;
 const PASSWORD = process.env.ROOM_PASSWORD ?? '';
 // Aktifkan hanya di belakang Nginx yang mengisi X-Real-IP sendiri.
 const minutes = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback) * 60_000;
-const TIMER_MS = { focus: minutes(process.env.FOCUS_MINUTES, 25), break: minutes(process.env.BREAK_MINUTES, 5) };
 const DATA_FILE = path.join(process.env.DATA_DIR || path.join(rootDir, 'data'), 'rooms.json');
 const CAT_SECONDS = Number(process.env.CAT_SECONDS) || 90; // jeda rata-rata kucing pindah tempat
 const SONG_MS = minutes(process.env.SONG_MINUTES, 4); // lalu pindah ke lagu berikutnya
@@ -54,11 +53,12 @@ const io = new Server(server, {
 });
 
 /**
- * code -> { code, players: Map<socketId, Player>, saved, history, cat, timer, music, game, vote, spared }
+ * code -> { code, players: Map<socketId, Player>, saved, history, cat, music, game, invite, vote, spared }
  * `saved` (catatan & gambar) ditulis ke disk. Sisanya hanya di memory dan hilang saat room kosong,
  * termasuk `history`: beberapa pesan chat terakhir untuk orang yang baru masuk.
  */
 const rooms = new Map();
+const ROOM = 'UTAMA'; // semua orang masuk ke sini; juga kunci catatan yang tersimpan, jadi jangan diganti
 
 /* ---------- Penyimpanan catatan & gambar ---------- */
 
@@ -112,8 +112,8 @@ function cleanText(value, max) {
   return censor(Array.from(text).slice(0, max).join('').trim());
 }
 
-const publicPlayer = ({ id, name, gender, color, status, seat, item, voice, channel, sharing, x, y, dir }) => ({
-  id, name, gender, color, status, seat, item, voice, channel, sharing, x, y, dir,
+const publicPlayer = ({ id, name, gender, hair, color, seat, item, voice, channel, sharing, x, y, dir }) => ({
+  id, name, gender, hair, color, seat, item, voice, channel, sharing, x, y, dir,
 });
 
 const VOICE_CHANNELS = ['santai', 'meeting'];
@@ -156,7 +156,7 @@ const broadcastState = (room) => {
 
 /** Info untuk layar masuk: perlu kata sandi atau tidak, dan warna yang sudah dipakai. */
 const takenColors = (room) => [...(room?.players.values() ?? [])].map((p) => p.color);
-const lobbyInfo = () => ({ password: Boolean(PASSWORD), taken: SINGLE_ROOM ? takenColors(rooms.get(SINGLE_ROOM)) : [] });
+const lobbyInfo = () => ({ password: Boolean(PASSWORD), taken: takenColors(rooms.get(ROOM)) });
 const broadcastLobby = () => io.to('lobby').emit('lobby', lobbyInfo());
 
 const digest = (text) => createHash('sha256').update(text).digest();
@@ -187,10 +187,10 @@ function removePlayer(socket) {
   if (!room || !room.players.delete(socket.id)) return;
   socket.leave(room.code);
   if (room.players.size === 0) {
-    clearTimeout(room.timer?.handle);
     clearTimeout(room.cat.handle);
     clearTimeout(room.music?.handle);
     clearTimeout(room.vote?.handle);
+    clearTimeout(room.invite?.handle);
     rooms.delete(room.code);
     const { notes, strokes } = room.saved;
     if (!notes.length && !strokes.length) savedRooms.delete(room.code);
@@ -310,41 +310,43 @@ function countVote(room) {
 
 const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
 
-/** Permainan ada selama dua kursi meja terisi; ganti orang = mulai dari awal. */
-function syncGame(room) {
-  const at = (seat) => [...room.players.values()].find((p) => p.seat === seat)?.id;
-  const x = at('left');
-  const o = at('right');
-  const { game } = room;
-  if (x && o) {
-    if (game?.x === x && game.o === o) return;
-    room.game = { x, o, board: Array(9).fill(null), turn: 'x', first: 'x', winner: null, line: null, score: { x: 0, o: 0 } };
-  } else if (game) room.game = null;
-  else return;
+const INVITE_MS = 30_000;
+/** Orang di kursi kiri & kanan meja; yang sedang di Meeting tidak dihitung. */
+const atTable = (room) => ['left', 'right'].map((seat) => (
+  [...room.players.values()].find((p) => p.seat === seat && p.channel !== 'meeting')));
+
+/** Akhiri ajakan; `result` = declined | cancelled | expired | left, atau null kalau diterima. */
+function endInvite(room, result) {
+  const { from, to, handle } = room.invite;
+  clearTimeout(handle);
+  room.invite = null;
+  io.to(from).to(to).emit('game_invite', null, result);
+}
+
+function startGame(room, x, o) {
+  if (room.invite) endInvite(room, null);
+  room.game = {
+    x: x.id, o: o.id, names: { x: x.name, o: o.name },
+    board: Array(9).fill(null), turn: 'x', first: 'x', winner: null, line: null, score: { x: 0, o: 0 },
+  };
   io.to(room.code).emit('game', room.game);
 }
 
-/* ---------- Timer fokus bersama ---------- */
-
-// Kirim sisa waktu, bukan jam selesai, supaya jam HP yang tidak akurat tidak berpengaruh.
-const timerInfo = ({ timer }) =>
-  timer && { phase: timer.phase, remaining: Math.max(0, timer.endsAt - Date.now()), total: TIMER_MS[timer.phase] };
-
-function startPhase(room, phase, by = null) {
-  clearTimeout(room.timer?.handle);
-  const next = phase === 'focus' ? 'break' : 'focus';
-  room.timer = {
-    phase,
-    endsAt: Date.now() + TIMER_MS[phase],
-    handle: setTimeout(() => startPhase(room, next), TIMER_MS[phase]),
-  };
-  io.to(room.code).emit('timer', { timer: timerInfo(room), by });
+/** `by` = { id, name } yang keluar. */
+function endGame(room, by) {
+  room.game = null;
+  io.to(room.code).emit('game', null, by);
 }
 
-function stopTimer(room, by) {
-  clearTimeout(room.timer?.handle);
-  room.timer = null;
-  io.to(room.code).emit('timer', { timer: null, by });
+/** Ajakan dan permainan batal begitu salah satu meninggalkan meja, putus, atau masuk Meeting. */
+function syncGame(room) {
+  const [x, o] = atTable(room).map((p) => p?.id);
+  const { game, invite } = room;
+  if (invite && !(x && o && [x, o].includes(invite.from) && [x, o].includes(invite.to))) endInvite(room, 'left');
+  if (game && (game.x !== x || game.o !== o)) {
+    const side = game.x !== x ? 'x' : 'o';
+    endGame(room, { id: game[side], name: game.names[side] });
+  }
 }
 
 /** Token bucket sederhana per socket & per event. */
@@ -402,30 +404,31 @@ io.on('connection', (socket) => {
     }
 
     const name = cleanText(data.name, LIMITS.name);
-    const code = SINGLE_ROOM || (typeof data.code === 'string' ? data.code.trim().toUpperCase() : '');
+    const code = ROOM;
     const token = typeof data.token === 'string' ? data.token.slice(0, 64) : '';
     if (!name) return ack(fail('invalid', 'Isi nama panggilan dulu ya.'));
-    if (!CODE_PATTERN.test(code)) return ack(fail('invalid', 'Room Code harus 4-10 huruf atau angka.'));
 
     if (!has(GENDERS, data.gender)) return ack(fail('invalid', 'Pilih gender dulu ya.'));
-    if (!has(COLORS, data.color)) return ack(fail('invalid', 'Pilih warna hoodie dulu ya.'));
+    if (!has(COLORS, data.color)) return ack(fail('invalid', 'Pilih warna baju dulu ya.'));
 
     const ban = banFor(code, token, ip);
     if (ban) {
       return ack(fail('banned', `Kamu dikeluarkan lewat voting. Coba lagi ${Math.ceil((ban.until - Date.now()) / 60_000)} menit lagi.`));
     }
 
-    removePlayer(socket); // kalau socket ini masih tercatat di room lain
-
     // Orang yang sama menyambung ulang (refresh / sinyal putus): gantikan sesi lamanya.
-    const stale = token && [...(rooms.get(code)?.players.values() ?? [])].find((p) => p.token === token);
+    const stale = [...(rooms.get(code)?.players.values() ?? [])].find((p) => p.id === socket.id || p.token === token);
     const taken = takenColors(rooms.get(code)).filter((c) => c !== stale?.color);
-    const isFull = taken.length >= MAX_PLAYERS;
-    if (!isFull && taken.includes(data.color)) {
+    if (taken.length >= MAX_PLAYERS) {
+      return ack(fail('room_full', `Ruangan ini sedang penuh, sudah ada ${MAX_PLAYERS} orang di dalam. Coba lagi nanti ya.`));
+    }
+    if (taken.includes(data.color)) {
       return ack({ ...fail('color_taken', 'Warna itu sudah dipakai. Pilih warna lain ya.'), taken });
     }
-    if (stale) {
-      // Keluarkan sesi lama tanpa menghapus room, supaya catatan & timer tetap ada
+
+    removePlayer(socket); // kalau socket ini masih tercatat dari sebelumnya
+    if (stale && stale.id !== socket.id) {
+      // Keluarkan sesi lama tanpa menghapus room, supaya chat, musik, dan permainan tetap ada
       rooms.get(code).players.delete(stale.id);
       const oldSocket = io.sockets.sockets.get(stale.id);
       if (oldSocket) {
@@ -437,14 +440,11 @@ io.on('connection', (socket) => {
     }
 
     let room = rooms.get(code);
-    if (room && room.players.size >= MAX_PLAYERS) {
-      return ack(fail('room_full', `Ruangan ini sedang penuh, sudah ada ${MAX_PLAYERS} orang di dalam. ${SINGLE_ROOM ? 'Coba lagi nanti ya.' : 'Coba kode lain.'}`));
-    }
     if (!room) {
       room = {
         code, players: new Map(), saved: openSaved(code), history: [], nextMessageId: Date.now(),
         cat: { combo: 0, at: 0, spot: 0, path: null, duration: 0, arrivesAt: 0, handle: null },
-        timer: null, music: null, game: null, vote: null, spared: new Map(),
+        music: null, game: null, invite: null, vote: null, spared: new Map(),
       };
       rooms.set(code, room);
       scheduleCat(room);
@@ -460,8 +460,8 @@ io.on('connection', (socket) => {
       spawn,
       name,
       gender: data.gender,
+      hair: hairFor(data.gender, data.hair),
       color: data.color,
-      status: has(STATUSES, data.status) ? data.status : 'sapa',
       seat: null,
       item: null,
       voice: null, // null | 'on' | 'muted'
@@ -480,7 +480,7 @@ io.on('connection', (socket) => {
       ok: true, id: socket.id, code, state: roomState(room),
       history: room.history.slice(-LIMITS.history).map((m) => publicMessage(room, m)), vote: voteInfo(room, player),
       notes: room.saved.notes, strokes: room.saved.strokes,
-      timer: timerInfo(room), cat: catInfo(room), music: musicInfo(room), game: room.game,
+      cat: catInfo(room), music: musicInfo(room), game: room.game,
     });
     socket.to(code).emit('state', roomState(room));
     broadcastLobby();
@@ -563,15 +563,15 @@ io.on('connection', (socket) => {
     socket.to(room.code).emit('typing', { id: player.id });
   });
 
+  onPlayer('hair', [2, 6], (data, player, room) => {
+    if (!has(HAIRS[player.gender], data.hair)) return fail('invalid', 'Gaya rambut tidak dikenal.');
+    player.hair = data.hair;
+    broadcastState(room);
+  });
+
   onPlayer('emote', [2, 5], (data, player, room) => {
     if (!EMOTES.includes(data.type)) return fail('invalid', 'Emote tidak dikenal.');
     io.to(room.code).emit('emote', { id: player.id, type: data.type });
-  });
-
-  onPlayer('status', [2, 5], (data, player, room) => {
-    if (!has(STATUSES, data.status)) return fail('invalid', 'Status tidak dikenal.');
-    player.status = data.status;
-    broadcastState(room);
   });
 
   /* Voice chat: suaranya langsung antar browser, server hanya mencatat siapa yang ikut & mengantar perkenalan */
@@ -582,6 +582,7 @@ io.on('connection', (socket) => {
     if (data.state && !VOICE_CHANNELS.includes(channel)) return fail('invalid', 'Saluran voice tidak dikenal.');
     if (player.voice === data.state && player.channel === channel) return;
     Object.assign(player, { voice: data.state, channel, sharing: player.sharing && channel === 'meeting' });
+    if (channel === 'meeting') player.item = null; // ditaruh supaya bisa dipakai yang lain
     if (data.state) socket.emit('turn', turnServers(player)); // harus sampai sebelum `state`, yang memulai sambungan
     broadcastState(room);
   });
@@ -592,7 +593,7 @@ io.on('connection', (socket) => {
     if (on) {
       if (player.channel !== 'meeting') return fail('not_in_meeting', 'Masuk ruang meeting dulu untuk berbagi layar.');
       const other = [...room.players.values()].find((p) => p.sharing);
-      if (other) return fail('busy', `${other.name} sedang berbagi layar.`);
+      if (other) return fail('busy', `${other.name} sedang berbagi.`);
     }
     player.sharing = on;
     broadcastState(room);
@@ -682,10 +683,34 @@ io.on('connection', (socket) => {
     startTrack(room, track, player.name);
   });
 
+  onPlayer('game_invite', [1, 3], (_data, player, room) => {
+    const [x, o] = atTable(room);
+    if (player !== x && player !== o) return fail('not_seated', 'Duduk dulu di meja tengah.');
+    const other = player === x ? o : x;
+    if (!other) return fail('alone', 'Butuh dua orang yang duduk di meja tengah, dan tidak sedang di Meeting.');
+    if (room.game) return fail('busy', 'Permainannya masih berjalan.');
+    if (room.invite?.to === player.id) return startGame(room, x, o); // saling mengajak = setuju
+    if (room.invite) return;
+    room.invite = { from: player.id, to: other.id, handle: setTimeout(() => endInvite(room, 'expired'), INVITE_MS) };
+    io.to(player.id).to(other.id).emit('game_invite', { from: player.id, fromName: player.name, toName: other.name });
+  });
+
+  onPlayer('game_answer', [2, 5], (data, player, room) => {
+    const { invite } = room;
+    if (invite?.from === player.id) endInvite(room, 'cancelled');
+    else if (invite?.to !== player.id) return fail('no_invite', 'Ajakannya sudah tidak berlaku.');
+    else if (data.accept === true) startGame(room, ...atTable(room));
+    else endInvite(room, 'declined');
+  });
+
+  onPlayer('game_leave', [2, 5], (_data, player, room) => {
+    if (room.game?.x === player.id || room.game?.o === player.id) endGame(room, { id: player.id, name: player.name });
+  });
+
   onPlayer('game_move', [4, 8], (data, player, room) => {
     const { game } = room;
     const side = game?.x === player.id ? 'x' : game?.o === player.id ? 'o' : null;
-    if (!side) return fail('not_playing', 'Duduk berdua di meja dulu untuk main.');
+    if (!side) return fail('not_playing', 'Kamu tidak sedang bermain.');
     if (game.winner) return fail('game_over', 'Ronde ini sudah selesai.');
     if (game.turn !== side) return fail('not_your_turn', 'Sekarang giliran lawanmu.');
     if (!Number.isInteger(data.cell) || game.board[data.cell] !== null) return fail('invalid', 'Kotak itu tidak bisa dipilih.');
@@ -735,11 +760,6 @@ io.on('connection', (socket) => {
   onPlayer('strum', [6, 10], (data, player, room) => {
     if (player.item !== 'guitar' || !CHORDS.includes(data.chord)) return fail('invalid', 'Ambil gitarnya dulu.');
     io.to(room.code).emit('strum', { id: player.id, chord: data.chord });
-  });
-
-  onPlayer('timer', [1, 4], (data, player, room) => {
-    if (data.action === 'start' && !room.timer) startPhase(room, 'focus', player.name);
-    else if (data.action === 'stop' && room.timer) stopTimer(room, player.name);
   });
 
   onPlayer('pet_cat', [5, 10], (_data, player, room) => {
