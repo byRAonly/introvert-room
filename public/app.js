@@ -7,6 +7,7 @@ import {
   chime, ping, playChord, playTrack, purr, setDucked, setEffects, setMusicAudible, setRain, setRainLevel, unlockAudio, wakeAudio,
 } from './audio.js';
 import { outside } from './weather.js';
+import { setTurnServers } from './rtc.js';
 import { createVoice } from './voice.js';
 import { canShare, createScreen } from './screen.js';
 
@@ -738,6 +739,7 @@ function markSpeaker(p) {
   for (const el of row.els) el.classList.toggle('speaking', p.speaking);
 }
 
+socket.on('turn', setTurnServers);
 socket.on('voice_signal', ({ from, data }) => (data.kind === 'screen' ? screen : voice).receive(from, data));
 function openVoiceDialog() {
   voice.prepare();

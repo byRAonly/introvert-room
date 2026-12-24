@@ -2,7 +2,10 @@
 // Server hanya mengantar pesan perkenalan (offer, answer, candidate).
 
 // STUN membantu browser menemukan alamatnya sendiri; suara & gambar tidak lewat sini.
-const ICE_SERVERS = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+const STUN_SERVERS = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+// TURN meneruskan suara & gambar kalau sambungan langsung diblokir jaringan. Kredensialnya dari server.
+let turnServers = [];
+export const setTurnServers = (servers) => { turnServers = servers; };
 const MAX_TRIES = 3;
 
 /**
@@ -26,7 +29,7 @@ export function createLinks({ kind, signal, onOpen, onConnected, onClose, onFail
 
   function open(id, sid, caller) {
     close(id);
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const pc = new RTCPeerConnection({ iceServers: [...STUN_SERVERS, ...turnServers] });
     const link = { id, pc, sid, caller, queue: Promise.resolve(), retry: null };
     links.set(id, link);
     pc.onicecandidate = ({ candidate }) => {

@@ -10,11 +10,44 @@ services:
       BREAK_MINUTES: ${BREAK_MINUTES:-5}
       SONG_MINUTES: ${SONG_MINUTES:-4}
       ROOM_PASSWORD: ${ROOM_PASSWORD:?Isi ROOM_PASSWORD di file .env}
+      TURN_HOST: ${TURN_HOST:?Isi TURN_HOST di file .env dengan IP publik VPS}
+      TURN_SECRET: ${TURN_SECRET:?Isi TURN_SECRET di file .env}
     volumes:
       - room-data:/app/data # catatan tempel & gambar
     ports:
       # Hanya bisa diakses dari VPS itu sendiri; publik masuk lewat Nginx.
       - "127.0.0.1:3000:3000"
+
+  # Perantara voice & share layar untuk orang yang jaringannya memblokir sambungan langsung.
+  turn:
+    image: coturn/coturn:4.19-alpine
+    restart: unless-stopped
+    network_mode: host # port relay terlalu banyak untuk dipetakan satu per satu
+    command:
+      - --log-file=stdout
+      - --listening-port=3478
+      - --min-port=49160
+      - --max-port=49759
+      - --external-ip=${TURN_HOST}
+      - --realm=introvert-room
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET}
+      - --user-quota=100
+      - --total-quota=600
+      - --no-tls
+      - --no-tcp-relay
+      - --no-multicast-peers
+      # Jangan sampai dipakai untuk menjangkau jaringan internal VPS
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=::1
+      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 
 volumes:
   room-data:

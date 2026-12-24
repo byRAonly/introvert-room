@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -31,6 +31,10 @@ const VOTE_MS = (Number(process.env.VOTE_SECONDS) || 45) * 1000;
 const VOTE_PAUSE = 3 * 60_000; // jeda sebelum orang yang sama bisa divoting lagi
 const BAN_MS = 15 * 60_000;
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+// Server TURN (coturn): perantara suara & layar saat dua browser tidak bisa tersambung langsung.
+const TURN_HOST = process.env.TURN_HOST ?? '';
+const TURN_SECRET = process.env.TURN_SECRET ?? '';
+const TURN_SECONDS = 24 * 3600; // masa berlaku kredensial
 
 const app = express();
 app.disable('x-powered-by');
@@ -110,6 +114,14 @@ const publicPlayer = ({ id, name, gender, color, status, seat, item, voice, chan
 });
 
 const VOICE_CHANNELS = ['santai', 'meeting'];
+
+/** Kredensial TURN sementara, hanya untuk orang yang sudah masuk voice. Format "TURN REST API" milik coturn. */
+function turnServers(player) {
+  if (!TURN_HOST || !TURN_SECRET) return [];
+  const username = `${Math.floor(Date.now() / 1000) + TURN_SECONDS}:${player.id}`;
+  const credential = createHmac('sha1', TURN_SECRET).update(username).digest('base64');
+  return [{ urls: [`turn:${TURN_HOST}:3478?transport=udp`, `turn:${TURN_HOST}:3478?transport=tcp`], username, credential }];
+}
 
 /** Pesan perkenalan WebRTC. Disusun ulang supaya hanya bentuk yang dikenal yang diteruskan; null = tolak. */
 function voiceSignal(data) {
@@ -567,6 +579,7 @@ io.on('connection', (socket) => {
     if (data.state && !VOICE_CHANNELS.includes(channel)) return fail('invalid', 'Saluran voice tidak dikenal.');
     if (player.voice === data.state && player.channel === channel) return;
     Object.assign(player, { voice: data.state, channel, sharing: player.sharing && channel === 'meeting' });
+    if (data.state) socket.emit('turn', turnServers(player)); // harus sampai sebelum `state`, yang memulai sambungan
     broadcastState(room);
   });
 

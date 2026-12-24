@@ -70,9 +70,19 @@ Ambil kode dari GitHub, lalu jalankan:
 ```bash
 git clone https://github.com/byRAonly/introvert-room.git
 cd introvert-room
-cp .env.example .env && nano .env       # isi ROOM_PASSWORD
+cp .env.example .env
+openssl rand -hex 32                    # salin hasilnya untuk TURN_SECRET
+curl -4 https://ifconfig.me             # IP publik VPS untuk TURN_HOST
+nano .env                               # isi ROOM_PASSWORD, TURN_HOST, TURN_SECRET
 sudo docker compose up -d --build
 curl http://127.0.0.1:3000/healthz      # {"ok":true,"rooms":0}
+```
+
+Buka port untuk voice. Kalau penyedia VPS punya firewall sendiri di panelnya, buka port yang sama di sana:
+
+```bash
+sudo ufw allow 3478
+sudo ufw allow 49160:49759/udp
 ```
 
 Pasang reverse proxy. Isi `DOMAIN` dengan domainmu:
@@ -102,6 +112,11 @@ proxy_set_header Connection $connection_upgrade;
 
 Memperbarui aplikasi: `git pull`, lalu `sudo docker compose up -d --build`. Melihat log: `sudo docker compose logs -f`.
 
+### Kalau voice tidak jalan
+
+- Muncul "Voice butuh HTTPS": situs dibuka lewat `http://` atau alamat IP. Pakai domain dengan HTTPS.
+- Muncul "Suara dengan … tidak bisa tersambung": periksa `sudo docker compose logs turn`, isi `TURN_HOST`, dan port di atas. Setelah mengubah `.env`, jalankan `sudo docker compose up -d`.
+
 ## Perlu diketahui
 
 - Catatan tempel dan gambar disimpan di `data/rooms.json` (di Docker: volume `room-data`), jadi tetap ada setelah restart. Ruangan yang 60 hari tidak dipakai dibersihkan.
@@ -109,10 +124,10 @@ Memperbarui aplikasi: `git pull`, lalu `sudo docker compose up -d --build`. Meli
 - Pemandangan jendela mengikuti jam perangkat, dan hujannya kadang reda. Untuk mencoba suasana lain, buka alamat dengan `?jam=17:45` atau `?hujan=0`.
 - Kata kasar di nama, chat, dan catatan diganti `***`. Daftarnya di `kata-kasar.js`; restart server setelah mengubahnya. Ejaan yang sengaja diakali dan gambar di papan tetap bisa lolos.
 - Voting mengeluarkan orang butuh minimal 3 orang dan persetujuan lebih dari separuh orang lainnya. Yang dikeluarkan tidak bisa masuk selama 15 menit dari perangkat atau IP yang sama; kalau IP-nya dipakai bersama orang lain di ruangan, hanya tab itu yang ditolak. Kalau ia terus kembali, ganti `ROOM_PASSWORD`.
-- Voice chat butuh HTTPS (atau `localhost`). Suaranya langsung antar browser dan terenkripsi; server hanya mengantar perkenalan lewat Socket.io, jadi tidak ada port baru yang perlu dibuka. Browser menghubungi server STUN publik Cloudflare dan Google, dan IP peserta bisa terlihat oleh peserta voice lain.
+- Voice chat butuh HTTPS (atau `localhost`). Suaranya langsung antar browser dan terenkripsi; server hanya mengantar perkenalan lewat Socket.io. Kalau jaringan memblokir sambungan langsung, suara dan layar diteruskan oleh coturn di VPS, tetap terenkripsi. Browser menghubungi server STUN publik Cloudflare dan Google, dan IP peserta bisa terlihat oleh peserta voice lain.
 - Ruang meeting adalah saluran voice terpisah: suaranya tidak terdengar oleh yang nongkrong, dan sebaliknya. Siapa pun di ruangan bisa masuk, jadi meeting ini tidak privat. Hanya satu orang yang bisa berbagi layar pada satu waktu.
 - Share layar dikirim terpisah ke tiap penonton. Upload pembaginya paling banyak sekitar 8 Mbps (2,5 Mbps per penonton).
-- Belum ada server TURN, jadi di sebagian jaringan kantor atau seluler suaranya bisa gagal tersambung. Sensor kata kasar tidak berlaku untuk suara.
+- coturn memakai port 3478 (UDP dan TCP). Jaringan yang hanya mengizinkan port 443 tetap tidak bisa memakai voice. Sensor kata kasar tidak berlaku untuk suara.
 - Lagu pindah sendiri tiap 4 menit (`SONG_MINUTES`).
 - Untuk memasang di HP: buka lewat HTTPS, lalu pilih "Tambahkan ke layar utama" di menu browser.
 - Kucing pindah tempat rata-rata tiap 90 detik (`CAT_SECONDS`).
