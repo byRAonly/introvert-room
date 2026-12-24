@@ -35,11 +35,12 @@ const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 const app = express();
 app.disable('x-powered-by');
 app.get('/healthz', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
+app.use('/vendor/noise', express.static(path.join(rootDir, 'node_modules/@sapphi-red/web-noise-suppressor/dist')));
 app.use(express.static(publicDir));
 
 const server = http.createServer(app);
 const io = new Server(server, {
-  maxHttpBufferSize: 10_000,
+  maxHttpBufferSize: 32_000, // perkenalan share layar bisa belasan KB
   // Koneksi mati terdeteksi dalam ±18 detik supaya kursi di room tidak "tersangkut".
   pingInterval: 10_000,
   pingTimeout: 8_000,
@@ -104,9 +105,30 @@ function cleanText(value, max) {
   return censor(Array.from(text).slice(0, max).join('').trim());
 }
 
-const publicPlayer = ({ id, name, gender, color, status, seat, item, x, y, dir }) => ({
-  id, name, gender, color, status, seat, item, x, y, dir,
+const publicPlayer = ({ id, name, gender, color, status, seat, item, voice, channel, sharing, x, y, dir }) => ({
+  id, name, gender, color, status, seat, item, voice, channel, sharing, x, y, dir,
 });
+
+const VOICE_CHANNELS = ['santai', 'meeting'];
+
+/** Pesan perkenalan WebRTC. Disusun ulang supaya hanya bentuk yang dikenal yang diteruskan; null = tolak. */
+function voiceSignal(data) {
+  const text = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max;
+  if (!data || typeof data !== 'object' || !text(data.sid, 32)) return null;
+  const { kind, type, sid, sdp } = data;
+  if (kind !== 'voice' && kind !== 'screen') return null;
+  if (type === 'offer' || type === 'answer') return text(sdp, 24_000) ? { kind, type, sid, sdp } : null;
+  const c = data.candidate;
+  if (type !== 'candidate' || !c || typeof c !== 'object' || !text(c.candidate, 600)) return null;
+  return {
+    kind, type, sid,
+    candidate: {
+      candidate: c.candidate,
+      sdpMid: text(c.sdpMid, 16) ? c.sdpMid : null,
+      sdpMLineIndex: Number.isInteger(c.sdpMLineIndex) ? c.sdpMLineIndex : null,
+    },
+  };
+}
 
 const roomState = (room) => ({
   players: [...room.players.values()].map(publicPlayer),
@@ -427,6 +449,9 @@ io.on('connection', (socket) => {
       status: has(STATUSES, data.status) ? data.status : 'sapa',
       seat: null,
       item: null,
+      voice: null, // null | 'on' | 'muted'
+      channel: null, // salah satu VOICE_CHANNELS selama di voice
+      sharing: false, // sedang membagikan layar di meeting
       x: spawn.x,
       y: spawn.y,
       dir: 'down',
@@ -532,6 +557,41 @@ io.on('connection', (socket) => {
     if (!has(STATUSES, data.status)) return fail('invalid', 'Status tidak dikenal.');
     player.status = data.status;
     broadcastState(room);
+  });
+
+  /* Voice chat: suaranya langsung antar browser, server hanya mencatat siapa yang ikut & mengantar perkenalan */
+
+  onPlayer('voice', [2, 6], (data, player, room) => {
+    if (![null, 'on', 'muted'].includes(data.state)) return fail('invalid', 'Status voice tidak dikenal.');
+    const channel = data.state && data.channel;
+    if (data.state && !VOICE_CHANNELS.includes(channel)) return fail('invalid', 'Saluran voice tidak dikenal.');
+    if (player.voice === data.state && player.channel === channel) return;
+    Object.assign(player, { voice: data.state, channel, sharing: player.sharing && channel === 'meeting' });
+    broadcastState(room);
+  });
+
+  onPlayer('share', [1, 5], (data, player, room) => {
+    const on = data.on === true;
+    if (on === player.sharing) return;
+    if (on) {
+      if (player.channel !== 'meeting') return fail('not_in_meeting', 'Masuk ruang meeting dulu untuk berbagi layar.');
+      const other = [...room.players.values()].find((p) => p.sharing);
+      if (other) return fail('busy', `${other.name} sedang berbagi layar.`);
+    }
+    player.sharing = on;
+    broadcastState(room);
+  });
+
+  // Satu orang baru bisa menyapa 9 orang sekaligus, masing-masing dengan beberapa kandidat alamat
+  onPlayer('voice_signal', [40, 300], (data, player, room) => {
+    const target = typeof data.to === 'string' ? room.players.get(data.to) : null;
+    if (!player.voice || !target?.voice || target === player || target.channel !== player.channel) return fail('not_in_voice', 'Orangnya tidak sedang di voice.');
+    const signal = voiceSignal(data.data);
+    if (!signal) return fail('invalid', 'Data voice tidak valid.');
+    if (signal.kind === 'screen' && !(signal.type === 'offer' ? player.sharing : player.sharing || target.sharing)) {
+      return fail('not_sharing', 'Tidak ada layar yang sedang dibagikan.');
+    }
+    io.to(target.id).emit('voice_signal', { from: player.id, data: signal });
   });
 
   onPlayer('add_note', [0.5, 4], (data, player, room) => {

@@ -819,7 +819,7 @@ function drawTable(c, lamp, t, game) {
 
 /* ---------- Avatar ---------- */
 
-/** Digambar relatif ke titik kaki (0,0). `p` = { gender, color, dir, status, seat, walk, moving, emote } */
+/** Digambar relatif ke titik kaki (0,0). `p` = { gender, color, dir, status, seat, walk, moving, emote, speaking, talk } */
 export function drawAvatar(c, p, t) {
   const main = p.color;
   const dark = shade(main, -0.22);
@@ -843,7 +843,8 @@ export function drawAvatar(c, p, t) {
   const cupX = front * 17 + (side * 9 + 2 - front * 17) * sip;
   const cupY = -33 - sip * 13;
   const strum = p.strumUntil > t * 1000 ? Math.sin(t * 34) * 5 : 0;
-  const nod = emote === 'nod' ? Math.abs(Math.sin(t * 7)) * 5 : 0;
+  const talk = p.talk > 0.02 ? p.talk : 0; // 0-1, keras suara di voice chat
+  const nod = emote === 'nod' ? Math.abs(Math.sin(t * 7)) * 5 : -talk * 1.8;
 
   c.save();
   if (seated) {
@@ -1018,6 +1019,7 @@ export function drawAvatar(c, p, t) {
       c.fillStyle = '#8f3a3a';
       c.fill();
     } else if (emote === 'shock') oval(c, ex, hy + 9, 2.4, 3, '#8f3a3a');
+    else if (talk && sip < 0.3) oval(c, ex, hy + 8.6, 2.5 + talk * 0.9, 0.9 + talk * 3, '#8f3a3a');
     else {
       c.beginPath();
       c.arc(ex, hy + 6.5, 2.4, 0.3, Math.PI - 0.3);
@@ -1042,6 +1044,16 @@ export function drawAvatar(c, p, t) {
       c.moveTo(cx, cy - 11);
       c.quadraticCurveTo(cx + 3 * Math.sin(t * 2), cy - 15, cx, cy - 20);
     });
+  }
+  // Gelombang suara di samping kepala, supaya terlihat juga dari belakang
+  if (p.speaking) {
+    const s = side || 1;
+    c.lineCap = 'round';
+    for (const i of [0, 1]) {
+      c.globalAlpha = 0.35 + 0.6 * Math.max(0, Math.sin(t * 9 - i * 1.3));
+      strokePath(c, '#fff3df', 2.4, () => c.arc(s * 24, hy + 5, 7 + i * 6, s > 0 ? -0.65 : Math.PI - 0.65, s > 0 ? 0.65 : Math.PI + 0.65));
+    }
+    c.globalAlpha = 1;
   }
   // "Lagi fokus" = pakai headphone
   if (p.status === 'fokus') {
@@ -1127,6 +1139,12 @@ function drawLabels(c, p, now, k) {
   c.font = `700 14px ${FONT}`;
   c.fillStyle = '#fff4e4';
   c.fillText(p.name, 0, -23);
+  if (p.voice) {
+    const x = w / 2 + 3;
+    if (p.speaking) oval(c, x, -31, 13.5, 13.5, '#fff4e4');
+    oval(c, x, -31, 11, 11, p.voice === 'muted' ? '#6b5a68' : p.speaking ? '#3f9a52' : '#4d7a57');
+    drawIcon(c, p.voice === 'muted' ? 'micOff' : 'mic', x, -31, 15, '#fff4e4');
+  }
   let y = -40;
 
   if (p.bubble) {

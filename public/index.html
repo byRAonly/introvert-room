@@ -74,6 +74,7 @@
             <select id="status" aria-label="Status kehadiran"></select>
           </div>
           <button id="timerBtn" class="pill" title="Timer fokus bersama"><i data-icon="timer"></i><span id="timerText">Timer</span></button>
+          <button id="voiceJoin" class="pill" title="Gabung voice chat" aria-label="Gabung voice chat"><i data-icon="mic"></i><span>Voice</span></button>
         </div>
         <div class="top-right">
           <button id="helpBtn" class="icon" data-icon="help" title="Apa saja yang bisa diklik?" aria-label="Tunjukkan benda yang bisa diklik"></button>
@@ -86,10 +87,29 @@
             <button id="rainBtn" aria-pressed="false"><i data-icon="rain"></i>Suara hujan</button>
             <button id="musicBtn" aria-pressed="true"><i data-icon="music"></i>Musik ruangan</button>
             <button id="soundBtn" aria-pressed="true"><i data-icon="sound"></i>Gitar, kucing, bel</button>
+            <button id="cleanBtn" aria-pressed="true"><i data-icon="mic"></i>Peredam bising</button>
             <button id="pingBtn" aria-pressed="true"><i data-icon="chat"></i>Bunyi pesan baru</button>
           </div>
         </div>
       </div>
+
+      <details id="voiceList" open hidden>
+        <summary><i data-icon="sound"></i>Voice <span id="voiceCount"></span></summary>
+        <button class="channel" data-channel="santai">Nongkrong</button>
+        <ul data-members="santai"></ul>
+        <button class="channel" data-channel="meeting">Ruang meeting</button>
+        <ul data-members="meeting"></ul>
+      </details>
+
+      <section id="meeting" aria-label="Ruang meeting" hidden>
+        <div id="stage" hidden>
+          <p id="stageTitle"></p>
+          <video id="screenVideo" autoplay playsinline muted></video>
+          <p id="stageNote" hidden></p>
+          <button id="stageFull" class="icon" data-icon="expand" title="Layar penuh" aria-label="Tampilkan layar penuh"></button>
+        </div>
+        <ul id="meetingPeople"></ul>
+      </section>
 
       <section id="logPanel" aria-label="Log chat" hidden>
         <header>
@@ -106,6 +126,12 @@
             <button id="voteYes" class="pill">Keluarkan</button>
             <button id="voteNo" class="pill">Jangan</button>
           </div>
+        </div>
+        <div class="held" id="voiceBar" role="group" aria-label="Voice chat" hidden>
+          <button id="voiceMute" class="pill"></button>
+          <button id="shareBtn" class="pill" hidden></button>
+          <button id="meetingToggle" class="pill" hidden></button>
+          <button id="voiceLeave" class="pill"></button>
         </div>
         <div class="held" id="held" hidden>
           <button id="dropBtn" class="pill" hidden></button>
@@ -168,6 +194,17 @@
     <div id="gameBoard"></div>
     <p id="gameStatus" role="status"></p>
     <button id="gameAgain" class="primary" hidden>Main lagi</button>
+  </dialog>
+
+  <dialog id="voiceDialog" aria-labelledby="voiceTitle">
+    <header>
+      <h2 id="voiceTitle">Gabung voice chat</h2>
+      <button class="icon plain" data-close data-icon="close" aria-label="Batal gabung voice"></button>
+    </header>
+    <p>Mikrofonmu langsung menyala setelah bergabung. Kamu bisa mematikannya kapan saja.</p>
+    <button class="choice" data-channel="santai"><b>Nongkrong</b><span>Ngobrol sambil jalan-jalan di ruangan</span></button>
+    <button class="choice" data-channel="meeting"><b>Ruang meeting</b><span>Suara terpisah dari yang nongkrong, bisa share layar</span></button>
+    <p class="hint">Suara dan layar dikirim langsung antar perangkat dan terenkripsi, tidak lewat server ruangan. Karena itu, alamat IP-mu bisa diketahui orang lain di voice. Pakai headset supaya tidak bergema.</p>
   </dialog>
 
   <dialog id="peopleDialog" aria-labelledby="peopleTitle">

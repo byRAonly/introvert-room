@@ -4,9 +4,11 @@ import {
 import { GUIDE, createScene, drawAvatar, hotspotAt } from './scene.js';
 import { iconSvg } from './icons.js';
 import {
-  chime, ping, playChord, playTrack, purr, setEffects, setMusicAudible, setRain, setRainLevel, unlockAudio, wakeAudio,
+  chime, ping, playChord, playTrack, purr, setDucked, setEffects, setMusicAudible, setRain, setRainLevel, unlockAudio, wakeAudio,
 } from './audio.js';
 import { outside } from './weather.js';
+import { createVoice } from './voice.js';
+import { canShare, createScreen } from './screen.js';
 
 const $ = (id) => document.getElementById(id);
 const socket = window.io({ autoConnect: true });
@@ -248,6 +250,7 @@ function join(profile) {
     applyState(res.state, true);
     $('offline').hidden = true;
     if (firstTime) enterRoom();
+    if (voice.active) announceVoice(); // tersambung lagi setelah sinyal putus
     for (const m of res.history) logMessage(m);
     if (firstTime) setUnread(0);
   });
@@ -283,6 +286,7 @@ function enterRoom() {
 
 function leaveRoom(message = '') {
   session = null;
+  stopVoice();
   players.clear();
   notes = [];
   stopMoving();
@@ -321,6 +325,7 @@ function applyState(state, silent = false) {
     }
     const isMe = data.id === session.id;
     p.status = data.status;
+    Object.assign(p, { voice: data.voice, channel: data.channel, sharing: data.sharing });
     if (p.item !== data.item) {
       p.itemMove = { item: data.item ?? p.item, taking: Boolean(data.item), at: performance.now() };
     }
@@ -345,6 +350,7 @@ function applyState(state, silent = false) {
       toast(`${p.name} pamit`);
     }
   }
+  syncVoice();
   updateDock();
 }
 
@@ -373,6 +379,8 @@ socket.on('chat', (message) => {
     p.typingUntil = 0;
   }
   logMessage(message);
+  // Gelembung chat tertutup tampilan meeting
+  if (!$('meeting').hidden && $('logPanel').hidden && message.id !== session?.id) toast(`${message.name}: ${message.text}`, 4000);
   if (message.id !== session?.id && (document.hidden || !document.hasFocus())) {
     setMissed(missed + 1);
     if ($('pingBtn').getAttribute('aria-pressed') === 'true') ping();
@@ -482,6 +490,8 @@ socket.on('disconnect', (reason) => {
     return;
   }
   $('offline').hidden = false;
+  voice.hangUp();
+  screen.hangUp();
   stopMoving();
   updateDock();
 });
@@ -499,6 +509,268 @@ function send(event, data, done) {
     done?.(ok);
   });
 }
+
+/* ---------- Voice chat ---------- */
+
+function sendSignal(to, data) {
+  if (socket.connected) socket.emit('voice_signal', { to, data });
+}
+
+const voice = createVoice({
+  signal: sendSignal,
+  onFail: (id) => toast(`Suara dengan ${players.get(id)?.name ?? 'seseorang'} tidak bisa tersambung. Jaringan salah satu dari kalian mungkin memblokirnya.`, 6000),
+  onMicLost: () => {
+    leaveVoice();
+    toast('Mikrofonnya terputus, jadi kamu keluar dari voice.');
+  },
+});
+const screen = createScreen({
+  signal: sendSignal,
+  onFail: (id) => toast(`Layar tidak bisa tersambung dengan ${players.get(id)?.name ?? 'seseorang'}. Jaringan salah satu dari kalian mungkin memblokirnya.`, 6000),
+  onView: (stream) => { $('screenVideo').srcObject = stream; },
+  onEnded: () => stopShare(),
+});
+let voiceStarting = false;
+let channel = 'santai'; // saluran yang kita pilih: 'santai' atau 'meeting'
+let meetingOpen = false; // tampilan meeting bisa ditutup sebentar tanpa keluar
+const inMeeting = () => voice.active && channel === 'meeting';
+
+/** Sambungkan ke semua orang di voice, setelah server mencatat kita ikut. */
+function syncVoice() {
+  if (!voice.active || !me()?.voice) return;
+  const mates = others().filter((p) => p.voice && p.channel === me().channel);
+  const ids = mates.map((p) => p.id);
+  voice.sync(session.id, ids);
+  if (me().sharing) screen.share(ids);
+  else screen.watch(mates.find((p) => p.sharing)?.id ?? null);
+}
+
+function announceVoice() {
+  send('voice', { state: voice.muted ? 'muted' : 'on', channel }, (ok) => {
+    if (ok) {
+      if (screen.active && inMeeting() && !me()?.sharing) announceShare(); // tersambung lagi saat masih berbagi
+    } else if (socket.connected) {
+      if (!me()?.voice) return stopVoice();
+      channel = me().channel; // gagal pindah: tetap di saluran lama
+      renderVoice();
+    }
+  });
+}
+
+/* Share layar */
+
+function announceShare() {
+  send('share', { on: true }, (ok) => {
+    if (!ok) screen.stop();
+    renderVoice();
+  });
+}
+
+async function startShare() {
+  const sharer = others().find((p) => p.sharing);
+  if (sharer) return toast(`${sharer.name} sedang berbagi layar.`);
+  try {
+    await screen.pick();
+  } catch (err) {
+    if (err.name !== 'NotAllowedError') toast('Layar tidak bisa dibagikan.');
+    return;
+  }
+  if (inMeeting()) announceShare();
+  else screen.stop(); // keburu keluar saat memilih layar
+}
+
+function stopShare() {
+  if (!screen.active) return;
+  screen.stop();
+  if (session) send('share', { on: false });
+  renderVoice();
+}
+
+const MIC_ERRORS = {
+  NotAllowedError: 'Izin mikrofon ditolak. Izinkan lewat pengaturan situs di browser, lalu coba lagi.',
+  NotFoundError: 'Tidak ada mikrofon di perangkat ini.',
+  NotReadableError: 'Mikrofon sedang dipakai aplikasi lain.',
+};
+
+/** Bergabung ke saluran, atau pindah kalau sudah di saluran lain. */
+async function joinVoice(next) {
+  if (voiceStarting || !session) return;
+  if (voice.active) {
+    if (next === channel) return;
+    screen.stop(); // server ikut menghentikannya saat pindah saluran
+    channel = next;
+    meetingOpen = next === 'meeting';
+    renderVoice();
+    announceVoice();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    toast('Voice butuh HTTPS dan browser yang mendukungnya.');
+    return;
+  }
+  voiceStarting = true;
+  renderVoice();
+  try {
+    if (await voice.openMic()) {
+      channel = next;
+      meetingOpen = next === 'meeting';
+      announceVoice();
+    }
+  } catch (err) {
+    toast(MIC_ERRORS[err.name] ?? 'Mikrofon tidak bisa dibuka.', 5000);
+  }
+  voiceStarting = false;
+  renderVoice();
+}
+
+function stopVoice() {
+  screen.stop();
+  voice.stop();
+  setDucked(false);
+  renderVoice();
+}
+
+function leaveVoice() {
+  stopVoice();
+  if (session) send('voice', { state: null });
+}
+
+function renderVoice() {
+  $('voiceJoin').hidden = voice.active;
+  $('voiceJoin').disabled = voiceStarting;
+  $('voiceBar').hidden = !voice.active;
+  $('voiceMute').innerHTML = iconSvg(voice.muted ? 'micOff' : 'mic');
+  $('voiceMute').append(voice.muted ? 'Mikrofon mati' : 'Mikrofon nyala');
+  $('voiceMute').setAttribute('aria-pressed', voice.muted);
+  $('voiceLeave').textContent = inMeeting() ? 'Keluar' : 'Keluar voice';
+  $('shareBtn').hidden = !inMeeting() || !canShare();
+  $('shareBtn').innerHTML = iconSvg('screen');
+  $('shareBtn').append(screen.active ? 'Berhenti share' : 'Share layar');
+  $('meetingToggle').hidden = !inMeeting();
+  $('meetingToggle').textContent = meetingOpen ? 'Lihat ruangan' : 'Buka meeting';
+  for (const b of document.querySelectorAll('.channel')) b.setAttribute('aria-pressed', voice.active && b.dataset.channel === channel);
+  renderMeeting();
+}
+
+function renderMeeting() {
+  const open = inMeeting() && meetingOpen;
+  if (open && $('meeting').hidden) {
+    keys.clear();
+    stopMoving();
+  }
+  $('meeting').hidden = !open;
+  $('voiceList').hidden = open || ![...players.values()].some((p) => p.voice);
+  const sharer = [...players.values()].find((p) => p.sharing);
+  const mine = sharer?.id === session?.id;
+  $('stage').hidden = !sharer;
+  if (!sharer) return;
+  $('stageTitle').textContent = mine ? 'Layarmu' : `Layar ${sharer.name}`;
+  $('screenVideo').hidden = mine;
+  $('stageFull').hidden = mine;
+  $('stageNote').hidden = !mine;
+  $('stageNote').textContent = 'Kamu sedang berbagi layar. Peserta meeting lain bisa melihatnya.';
+}
+
+/* Daftar orang di voice, terlihat juga oleh yang belum bergabung */
+const voiceRows = new Map(); // id -> { els, speaking }
+const meetingTiles = new Map(); // id -> konteks canvas avatarnya
+function renderVoiceList() {
+  const members = [...players.values()].filter((p) => p.voice);
+  $('voiceCount').textContent = members.length;
+  voiceRows.clear();
+  meetingTiles.clear();
+  const mutedMark = (p) => {
+    const off = document.createElement('span');
+    off.className = 'off';
+    off.hidden = p.voice !== 'muted';
+    off.innerHTML = `${iconSvg('micOff')}<span class="sr">mikrofon mati</span>`;
+    return off;
+  };
+  const row = (p) => {
+    const li = document.createElement('li');
+    const face = document.createElement('span');
+    face.className = 'face';
+    face.style.setProperty('--c', p.color);
+    face.textContent = Array.from(p.name)[0].toUpperCase();
+    face.setAttribute('aria-hidden', true);
+    const name = document.createElement('span');
+    name.className = 'who';
+    name.textContent = p.id === session?.id ? `${p.name} (kamu)` : p.name;
+    li.append(face, name, mutedMark(p));
+    voiceRows.set(p.id, { els: [li], speaking: false });
+    return li;
+  };
+  const tile = (p) => {
+    const li = document.createElement('li');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 240;
+    const name = document.createElement('span');
+    name.className = 'who';
+    name.textContent = p.id === session?.id ? `${p.name} (kamu)` : p.name;
+    li.append(canvas, name, mutedMark(p));
+    voiceRows.get(p.id).els.push(li);
+    meetingTiles.set(p.id, canvas.getContext('2d'));
+    return li;
+  };
+  for (const list of document.querySelectorAll('[data-members]')) {
+    list.replaceChildren(...members.filter((p) => p.channel === list.dataset.members).map(row));
+  }
+  $('meetingPeople').replaceChildren(...members.filter((p) => p.channel === 'meeting').map(tile));
+  renderMeeting();
+}
+
+/** Peserta meeting digambar setengah badan, dengan gerak mulut yang sama seperti di ruangan. */
+function drawMeeting(now) {
+  if ($('meeting').hidden) return;
+  for (const [id, c] of meetingTiles) {
+    const p = players.get(id);
+    if (!p) continue;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, 240, 240);
+    c.setTransform(2.6, 0, 0, 2.6, 120, 262);
+    drawAvatar(c, { ...p, seat: null, item: null, dir: 'down', walk: 0, moving: false, petting: false, itemMoving: false }, now / 1000);
+  }
+}
+function markSpeaker(p) {
+  const row = voiceRows.get(p.id);
+  if (!row || row.speaking === p.speaking) return;
+  row.speaking = p.speaking;
+  for (const el of row.els) el.classList.toggle('speaking', p.speaking);
+}
+
+socket.on('voice_signal', ({ from, data }) => (data.kind === 'screen' ? screen : voice).receive(from, data));
+function openVoiceDialog() {
+  voice.prepare();
+  openDialog('voiceDialog');
+}
+$('voiceJoin').addEventListener('click', openVoiceDialog);
+for (const b of document.querySelectorAll('.choice')) {
+  b.addEventListener('click', () => {
+    $('voiceDialog').close();
+    joinVoice(b.dataset.channel);
+  });
+}
+for (const b of document.querySelectorAll('.channel')) {
+  b.addEventListener('click', () => (voice.active ? joinVoice(b.dataset.channel) : openVoiceDialog()));
+}
+$('shareBtn').addEventListener('click', () => (screen.active ? stopShare() : startShare()));
+$('meetingToggle').addEventListener('click', () => {
+  meetingOpen = !meetingOpen;
+  renderVoice();
+});
+$('stageFull').addEventListener('click', () => {
+  const video = $('screenVideo');
+  if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
+  else video.webkitEnterFullscreen?.(); // iPhone
+});
+$('voiceMute').addEventListener('click', () => {
+  voice.setMuted(!voice.muted); // langsung berlaku, tanpa menunggu server
+  renderVoice();
+  announceVoice();
+});
+$('voiceLeave').addEventListener('click', leaveVoice);
+renderVoice();
+document.addEventListener('pointerdown', () => voice.wake());
 
 /* ---------- Gerak ---------- */
 
@@ -718,6 +990,7 @@ const isTyping = (el) => el.matches?.('input, textarea, select') || document.que
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && e.target === $('chatInput')) e.target.blur(); // kembali ke WASD
   if (!session || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!$('meeting').hidden && e.code !== 'Enter') return; // ruangannya sedang tidak terlihat
   if (KEYMAP[e.code]) {
     e.preventDefault();
     keys.add(KEYMAP[e.code]);
@@ -840,6 +1113,7 @@ for (const chord of CHORDS) {
 
 function updateDock() {
   renderPeople();
+  renderVoiceList();
   const item = me()?.item;
   const atTable = SEATS[me()?.seat]?.kind === 'chair';
   $('gameBtn').hidden = !atTable;
@@ -996,7 +1270,7 @@ function openDialog(id) {
   if (!$(id).open) $(id).showModal();
 }
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
-for (const id of ['gameDialog', 'paintDialog', 'vinylDialog', 'peopleDialog']) {
+for (const id of ['gameDialog', 'paintDialog', 'vinylDialog', 'peopleDialog', 'voiceDialog']) {
   $(id).addEventListener('pointerdown', (e) => e.target === $(id) && $(id).close());
 }
 
@@ -1037,7 +1311,7 @@ function renderPeople() {
     dot.style.setProperty('--c', p.color);
     const name = document.createElement('p');
     const status = document.createElement('small');
-    status.textContent = STATUSES[p.status];
+    status.textContent = STATUSES[p.status] + (p.voice ? ` · di ${p.channel === 'meeting' ? 'meeting' : 'voice'}${p.voice === 'muted' ? ', mikrofon mati' : ''}` : '');
     name.append(p.id === session?.id ? `${p.name} (kamu)` : p.name, status);
     li.append(dot, name);
     if (p.id !== session?.id && players.size >= VOTE_MIN_PLAYERS && !vote) {
@@ -1352,6 +1626,18 @@ toggleButton('soundBtn', (on) => {
   store.set('localStorage', 'ir-sound', on ? '1' : '0');
 });
 if (store.get('localStorage', 'ir-sound') === '0') $('soundBtn').click();
+toggleButton('cleanBtn', async (on) => {
+  store.set('localStorage', 'ir-clean', on ? '1' : '0');
+  try {
+    await voice.setClean(on);
+  } catch {
+    leaveVoice();
+    toast('Mikrofonnya tidak bisa dibuka lagi. Coba gabung ulang.');
+    return;
+  }
+  if (on && voice.active && !voice.cleaning) toast('Peredam bising ini tidak didukung browsermu, jadi dipakai yang bawaan.');
+});
+if (store.get('localStorage', 'ir-clean') === '0') $('cleanBtn').click();
 toggleButton('pingBtn', (on) => store.set('localStorage', 'ir-ping', on ? '1' : '0'));
 if (store.get('localStorage', 'ir-ping') === '0') $('pingBtn').click();
 document.addEventListener('pointerdown', wakeAudio);
@@ -1405,13 +1691,22 @@ function frame(now) {
   last = now;
 
   const self = me();
+  const speakers = voice.speakers(now);
+  if (voice.active) setDucked([...speakers.keys()].some((id) => id !== session?.id));
   for (const p of players.values()) {
+    p.speaking = p.voice === 'on' && speakers.has(p.id);
+    markSpeaker(p);
+    // Mulut mengikuti keras suara, dihaluskan supaya tidak bergetar
+    const loud = p.speaking ? speakers.get(p.id) : 0;
+    p.talk = (p.talk ?? 0) + (loud - (p.talk ?? 0)) * (1 - Math.exp(-22 * dt));
     if (p === self) updateMe(p, dt, now);
     else updateFriend(p, dt);
     p.walk = p.moving ? p.walk + dt * 11 : 0;
     if (p.bubble && now > p.bubble.until) p.bubble = null;
     if (p.emote && now > p.emote.until) p.emote = null;
   }
+
+  drawMeeting(now);
 
   // Di meja, kamera berpusat di tengah supaya kedua kursi terlihat di layar HP.
   let focus = { x: W / 2, y: H };

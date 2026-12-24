@@ -2,10 +2,12 @@
 
 let ctx = null;
 let noise = null;
+let ambience = null; // jalur hujan & musik, dipelankan saat ada yang bicara
 
 function context() {
   if (!ctx) {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ambience = gainNode(1, ctx.destination);
     noise = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
@@ -38,12 +40,41 @@ function fade(gain, to, seconds) {
   gain.gain.setTargetAtTime(to, ctx.currentTime, seconds / 3);
 }
 
+/* ---------- Voice chat ---------- */
+
+let ducked = false;
+/** Pelankan hujan & musik selama ada yang bicara. */
+export function setDucked(on) {
+  if (on === ducked || !ctx) return;
+  ducked = on;
+  fade(ambience, on ? 0.3 : 1, on ? 0.3 : 1.5);
+}
+
+/** Pengukur keras suara untuk tanda "sedang bicara"; tidak ikut memutar suaranya. */
+export function createMeter(stream) {
+  context();
+  const source = ctx.createMediaStreamSource(stream);
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 512;
+  source.connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  return {
+    level() {
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const v of samples) sum += v * v;
+      return Math.sqrt(sum / samples.length);
+    },
+    stop: () => source.disconnect(),
+  };
+}
+
 /* ---------- Hujan ---------- */
 
 let rainOut = null;
 
 function buildRain() {
-  rainOut = gainNode(0, ctx.destination);
+  rainOut = gainNode(0, ambience);
   const layer = (type, frequency, level, offset) => {
     const src = ctx.createBufferSource();
     src.buffer = noise;
@@ -131,7 +162,7 @@ let musicAudible = true;
 
 function buildMusic(track, elapsed) {
   const song = SONGS[track];
-  const out = gainNode(0, ctx.destination);
+  const out = gainNode(0, ambience);
   const tone = filterNode('lowpass', 1900, out);
   // Goyangan pitch lambat ala pita kaset
   const lfo = ctx.createOscillator();

@@ -31,6 +31,8 @@ npm start        # http://localhost:3000
 | Balas pesan / beri reaksi | Buka log chat, lalu tombol `…` di samping pesan | Sama |
 | Lihat siapa di sini / voting keluarkan orang | Klik jumlah orang (mis. `3/10`) | Sama |
 | Tic-tac-toe | Duduk berdua di meja tengah, lalu tombol Tic-tac-toe | Sama |
+| Voice chat | Tombol Voice, pilih Nongkrong atau Ruang meeting, lalu izinkan mikrofon | Sama |
+| Share layar | Tombol Share layar di ruang meeting | Hanya menonton |
 | Timer fokus bersama | Klik jam dinding atau tombol Timer | Sama |
 
 Klik kucing: avatar berjalan mendekat, lalu mengelusnya. Elus 5 kali beruntun (boleh bergantian) supaya ia berguling. Efek suara (dengkur, gitar, bel timer) bisa dimatikan lewat tombol suara. Tombol `?` menunjukkan semua benda yang bisa diklik.
@@ -45,6 +47,10 @@ public/world.js        Posisi kursi, rintangan, batas teks (dipakai server & kli
 public/scene.js        Semua gambar Canvas
 public/app.js          Input, sinkronisasi, UI
 public/audio.js        Hujan & lo-fi sintetis
+public/rtc.js          Sambungan WebRTC antar browser
+public/voice.js        Voice chat
+public/denoise.js      Peredam bising RNNoise
+public/screen.js       Share layar di ruang meeting
 public/weather.js      Jam & cuaca di luar jendela
 public/icons.js        Ikon tombol & emote
 deploy/nginx.conf      Contoh reverse proxy
@@ -103,6 +109,10 @@ Memperbarui aplikasi: `git pull`, lalu `sudo docker compose up -d --build`. Meli
 - Pemandangan jendela mengikuti jam perangkat, dan hujannya kadang reda. Untuk mencoba suasana lain, buka alamat dengan `?jam=17:45` atau `?hujan=0`.
 - Kata kasar di nama, chat, dan catatan diganti `***`. Daftarnya di `kata-kasar.js`; restart server setelah mengubahnya. Ejaan yang sengaja diakali dan gambar di papan tetap bisa lolos.
 - Voting mengeluarkan orang butuh minimal 3 orang dan persetujuan lebih dari separuh orang lainnya. Yang dikeluarkan tidak bisa masuk selama 15 menit dari perangkat atau IP yang sama; kalau IP-nya dipakai bersama orang lain di ruangan, hanya tab itu yang ditolak. Kalau ia terus kembali, ganti `ROOM_PASSWORD`.
+- Voice chat butuh HTTPS (atau `localhost`). Suaranya langsung antar browser dan terenkripsi; server hanya mengantar perkenalan lewat Socket.io, jadi tidak ada port baru yang perlu dibuka. Browser menghubungi server STUN publik Cloudflare dan Google, dan IP peserta bisa terlihat oleh peserta voice lain.
+- Ruang meeting adalah saluran voice terpisah: suaranya tidak terdengar oleh yang nongkrong, dan sebaliknya. Siapa pun di ruangan bisa masuk, jadi meeting ini tidak privat. Hanya satu orang yang bisa berbagi layar pada satu waktu.
+- Share layar dikirim terpisah ke tiap penonton. Upload pembaginya paling banyak sekitar 8 Mbps (2,5 Mbps per penonton).
+- Belum ada server TURN, jadi di sebagian jaringan kantor atau seluler suaranya bisa gagal tersambung. Sensor kata kasar tidak berlaku untuk suara.
 - Lagu pindah sendiri tiap 4 menit (`SONG_MINUTES`).
 - Untuk memasang di HP: buka lewat HTTPS, lalu pilih "Tambahkan ke layar utama" di menu browser.
 - Kucing pindah tempat rata-rata tiap 90 detik (`CAT_SECONDS`).
