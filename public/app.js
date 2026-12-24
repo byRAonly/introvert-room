@@ -666,15 +666,21 @@ function leaveVoice() {
 function renderVoice() {
   $('voiceJoin').hidden = voice.active;
   $('voiceBar').hidden = !voice.active;
-  $('voiceMute').innerHTML = iconSvg(voice.muted ? 'micOff' : 'mic');
-  $('voiceMute').append(voice.listening ? 'Bicara' : voice.muted ? 'Mikrofon mati' : 'Mikrofon nyala');
-  $('voiceMute').title = voice.listening ? 'Kamu sedang mendengar saja. Tekan untuk menyalakan mikrofon.' : '';
+  // Di layar sempit hanya ikonnya yang terlihat, kecuali "Bicara"
+  const label = (id, icon, text, title = text) => {
+    $(id).innerHTML = `${iconSvg(icon)}<span>${text}</span>`;
+    $(id).title = title;
+    $(id).setAttribute('aria-label', text);
+  };
+  if (voice.listening) label('voiceMute', 'micOff', 'Bicara', 'Kamu sedang mendengar saja. Tekan untuk menyalakan mikrofon.');
+  else label('voiceMute', voice.muted ? 'micOff' : 'mic', voice.muted ? 'Mikrofon mati' : 'Mikrofon nyala');
+  $('voiceMute').classList.toggle('listening', voice.listening);
   $('voiceMute').disabled = voiceStarting;
   $('voiceMute').setAttribute('aria-pressed', voice.muted && !voice.listening);
-  $('voiceLeave').textContent = inMeeting() ? 'Keluar' : 'Keluar voice';
+  label('voiceLeave', 'hangup', 'Keluar voice');
   $('shareBtn').hidden = !inMeeting();
-  $('shareBtn').innerHTML = iconSvg('screen');
-  $('shareBtn').append(screen.active ? 'Berhenti share' : canShare() ? 'Share layar' : 'Bagikan foto');
+  label('shareBtn', 'screen', screen.active ? 'Berhenti share' : canShare() ? 'Share layar' : 'Bagikan foto');
+  $('shareBtn').classList.toggle('active', screen.active);
 
   $('roomIcon').innerHTML = iconSvg(inMeeting() ? 'home' : 'people');
   $('roomName').textContent = inMeeting() ? 'Utama' : 'Meeting';
@@ -721,13 +727,17 @@ function renderVoiceList() {
     off.innerHTML = `${iconSvg('micOff')}<span class="sr">mikrofon mati</span>`;
     return off;
   };
-  const row = (p) => {
-    const li = document.createElement('li');
+  const faceOf = (p) => {
     const face = document.createElement('span');
     face.className = 'face';
     face.style.setProperty('--c', p.color);
     face.textContent = Array.from(p.name)[0].toUpperCase();
     face.setAttribute('aria-hidden', true);
+    return face;
+  };
+  const row = (p) => {
+    const li = document.createElement('li');
+    const face = faceOf(p);
     const name = document.createElement('span');
     name.className = 'who';
     name.textContent = p.id === session?.id ? `${p.name} (kamu)` : p.name;
@@ -750,6 +760,13 @@ function renderVoiceList() {
   for (const list of document.querySelectorAll('[data-members]')) {
     list.replaceChildren(...members.filter((p) => p.channel === list.dataset.members).map(row));
   }
+  // Saat daftarnya dilipat, cukup wajahnya; yang bicara tetap bercincin hijau
+  const shown = members.slice(0, members.length > 3 ? 2 : 3);
+  $('voiceFaces').replaceChildren(...shown.map((p) => {
+    const face = faceOf(p);
+    voiceRows.get(p.id).els.push(face);
+    return face;
+  }), members.length > shown.length ? `+${members.length - shown.length}` : '');
   $('meetingPeople').replaceChildren(...meeting.map(tile));
   renderMeeting();
 }
@@ -813,6 +830,7 @@ $('voiceMute').addEventListener('click', () => {
   announceVoice();
 });
 $('voiceLeave').addEventListener('click', leaveVoice);
+if (matchMedia('(max-width: 700px), (max-height: 480px)').matches) $('voiceList').open = false; // di HP dilipat dulu
 renderVoice();
 document.addEventListener('pointerdown', () => voice.wake());
 
@@ -1671,7 +1689,6 @@ function openNotes() {
   if (!$('notesDialog').open) $('notesDialog').showModal();
   $('notesList').scrollTop = $('notesList').scrollHeight;
 }
-$('notesBtn').addEventListener('click', openNotes);
 $('closeNotes').addEventListener('click', () => $('notesDialog').close());
 $('notesDialog').addEventListener('click', (e) => e.target === $('notesDialog') && $('notesDialog').close());
 $('noteForm').addEventListener('submit', (e) => {

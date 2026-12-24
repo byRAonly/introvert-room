@@ -68,12 +68,17 @@
         <div class="top-info">
           <button id="hairBtn" class="pill" title="Ganti gaya rambut" aria-label="Ganti gaya rambut"><i data-icon="scissors"></i><span>Gaya</span></button>
           <button id="voiceJoin" class="pill" title="Gabung voice chat" aria-label="Gabung voice chat"><i data-icon="mic"></i><span>Voice</span></button>
+          <div id="voiceBar" role="group" aria-label="Voice chat" hidden>
+            <button id="voiceMute" class="pill"></button>
+            <button id="shareBtn" class="pill" hidden></button>
+            <input id="photoFile" type="file" accept="image/*" hidden>
+            <button id="voiceLeave" class="pill"></button>
+          </div>
         </div>
         <div class="top-right">
           <button id="helpBtn" class="icon" data-icon="help" title="Apa saja yang bisa diklik?" aria-label="Tunjukkan benda yang bisa diklik"></button>
           <button id="audioBtn" class="icon" data-icon="sound" title="Suara" aria-label="Pengaturan suara" aria-expanded="false" aria-controls="audioMenu"></button>
           <button id="dimBtn" class="icon" data-icon="lamp" title="Lampu ruangan"></button>
-          <button id="notesBtn" class="icon" data-icon="note" title="Papan catatan" aria-label="Papan catatan"></button>
           <button id="leaveBtn" class="icon" data-icon="exit" title="Keluar ruangan" aria-label="Keluar ruangan"></button>
           <div id="audioMenu" class="menu" role="group" aria-label="Suara di perangkat ini" hidden>
             <p>Hanya di perangkatmu</p>
@@ -87,7 +92,7 @@
       </div>
 
       <details id="voiceList" open hidden>
-        <summary><i data-icon="sound"></i>Voice <span id="voiceCount"></span></summary>
+        <summary aria-label="Siapa saja di voice"><i data-icon="sound"></i><span id="voiceFaces"></span><span id="voiceLabel">Voice <span id="voiceCount"></span></span></summary>
         <button class="channel" data-channel="santai">Utama</button>
         <ul data-members="santai"></ul>
         <button class="channel" data-channel="meeting">Meeting</button>
@@ -126,12 +131,6 @@
             <button id="inviteYes" class="act">Main</button>
             <button id="inviteNo" class="pill">Nanti saja</button>
           </div>
-        </div>
-        <div class="held" id="voiceBar" role="group" aria-label="Voice chat" hidden>
-          <button id="voiceMute" class="pill"></button>
-          <button id="shareBtn" class="pill" hidden></button>
-          <input id="photoFile" type="file" accept="image/*" hidden>
-          <button id="voiceLeave" class="pill"></button>
         </div>
         <div class="held" id="held" hidden>
           <button id="dropBtn" class="pill" hidden></button>

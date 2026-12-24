@@ -23,7 +23,7 @@ npm start        # http://localhost:3000
 | Duduk | Klik kursi, atau `E` untuk yang terdekat | Tap kursi |
 | Berdiri | Klik lantai, jalan, atau `E` | Tap lantai |
 | Mulai / selesai mengetik | `Enter` / `Esc` | Tap kolom pesan / tap ruangan |
-| Elus kucing / buka papan catatan | Klik | Tap |
+| Elus kucing / buka papan catatan | Klik kucing atau papan di dinding | Tap; geser ruangan dulu kalau belum terlihat |
 | Ambil kopi, buku, atau gitar | Klik mesin kopi, rak buku, atau gitar | Tap |
 | Menyeruput kopi / memetik gitar | Tombol di atas kolom chat saat membawanya | Sama |
 | Mengembalikan barang | Tombol Taruh, atau klik tempat asalnya | Sama |
