@@ -1,0 +1,135 @@
+/* ---------- Kita berdua ---------- */
+
+#usBtn { position: relative; }
+#usBtn svg { color: #ff9fae; }
+#usBadge:empty { display: none; }
+#usBadge { position: absolute; top: -7px; right: -5px; min-width: 19px; padding: 0 5px; font-size: 12px; line-height: 19px; text-align: center; color: #3d120d; background: var(--rose); border-radius: 10px; }
+#ask { padding: 10px 14px; pointer-events: auto; background: var(--panel); border: 1px solid #ff9fae; border-radius: 14px; }
+#touchMenu { right: 10px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 64px); width: 230px; }
+#touchMenu p { padding: 6px 10px 4px; color: var(--muted); font-size: 13px; }
+#touchMenu button { width: 100%; }
+
+#usDialog { width: min(560px, calc(100% - 20px)); max-height: calc((var(--app-h, 100dvh) - 20px) / var(--far, 1)); padding: 10px 16px 16px; }
+#usDialog, #filmDialog, #roofDialog > :not(canvas, #roofStars) { zoom: var(--far, 1); }
+#usDialog header { gap: 4px; }
+#usDialog header h2 { flex: 1; }
+#usStatus { flex: none; padding: 8px 12px; color: #3a2630; font-weight: 600; background: #fff3df; border-radius: 10px; }
+#usPages { min-height: 0; margin-top: 6px; padding: 2px 3px 4px; overflow-y: auto; overscroll-behavior: contain; }
+#usPages section > * + * { margin-top: 12px; }
+#usPages h3 { margin: 20px 0 0; font-size: 15px; }
+#usPages form { display: grid; gap: 7px; }
+#usPages form .primary { margin-top: 5px; }
+#usPages label { font-weight: 600; font-size: 14px; }
+#usPages label small { font-weight: 400; color: var(--muted); }
+#usPages textarea { display: block; resize: vertical; }
+.us-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.us-row > * { flex: 1 1 auto; }
+.us-quiet { padding: 8px 4px; font-size: 13px; color: var(--muted); text-align: left; text-decoration: underline; text-underline-offset: 3px; background: none; }
+.us-quiet.sure { color: var(--rose); }
+
+#usPair p + .us-row { margin-top: 10px; }
+#usPair b { font-size: 18px; }
+#usPair small { display: block; color: var(--muted); }
+#usCards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#usCards button { display: grid; grid-template-columns: 24px 1fr; gap: 1px 10px; align-items: center; min-height: 66px; padding: 10px 12px; line-height: 1.3; text-align: left; background: rgba(255, 226, 190, 0.1); border: 2px solid transparent; border-radius: var(--radius); }
+#usCards button:hover { background: rgba(255, 226, 190, 0.2); }
+#usCards button.new { border-color: #ff9fae; }
+#usCards svg { grid-row: span 2; color: var(--amber); }
+#usCards i { display: contents; }
+#usCards small { grid-column: 2; color: var(--muted); font-size: 13px; }
+
+.us-date { color: var(--muted); font-size: 13px; }
+.us-ask { font-size: 20px; font-weight: 700; line-height: 1.3; }
+.us-both { display: grid; gap: 8px; }
+.us-both p { padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: rgba(255, 226, 190, 0.1); border-left: 4px solid var(--c, var(--amber)); border-radius: 4px 12px 12px 4px; }
+.us-both small { display: block; color: var(--muted); }
+.us-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.us-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; background: rgba(255, 226, 190, 0.08); border-radius: var(--radius); }
+.us-list li > div { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.us-list small { display: block; color: var(--muted); }
+.us-list li > svg { flex: none; color: var(--amber); }
+.us-list button { min-height: 40px; }
+.us-list .empty { color: var(--muted); background: none; padding: 4px 0; }
+.us-list .us-both { flex-basis: 100%; margin-top: 4px; }
+.us-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.us-chips button { min-height: 40px; padding: 0 13px; text-align: left; background: rgba(255, 226, 190, 0.1); border: 2px solid transparent; border-radius: 12px; }
+.us-chips button:hover:not(:disabled) { background: rgba(255, 226, 190, 0.2); }
+.us-chips button[aria-pressed="true"] { border-color: var(--amber); }
+.us-chips button:disabled { opacity: 0.55; }
+.us-chips.big button { flex: 1; display: grid; justify-items: center; gap: 4px; min-height: 104px; padding: 8px 4px; text-align: center; }
+.us-chips.big canvas { width: 60px; height: 60px; }
+.us-chips small { display: block; color: var(--muted); font-size: 12px; }
+.us-check { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.us-check input { width: 20px; min-height: 20px; margin: 0; accent-color: var(--amber); }
+
+#letterPaper { padding: 22px 22px 16px; color: #3a2630; background: #fbeed3; border-radius: 4px; }
+#letterPaper h3 { margin: 0 0 10px; font-size: 18px; }
+#letterPaper h3:empty { display: none; }
+#letterPaper p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.65; }
+#letterPaper footer { margin-top: 18px; font-size: 13px; color: #7a5a55; text-align: right; }
+
+#catView { display: block; width: 260px; height: 150px; margin: 0 auto; }
+#catBar { height: 10px; overflow: hidden; background: rgba(255, 226, 190, 0.14); border-radius: 5px; }
+#catBar i { display: block; height: 100%; background: var(--amber); border-radius: 5px; }
+#catFeed { width: 100%; }
+#catLove { margin: 6px 0 0; padding-left: 22px; }
+
+/* ---------- Atap ---------- */
+
+#roofDialog { width: 100vw; max-width: none; height: var(--app-h, 100dvh); max-height: none; margin: var(--app-top, 0) 0 0; padding: 0; overflow: hidden; background: #0d1330; border: 0; border-radius: 0; }
+#roof { position: absolute; inset: 0; width: 100%; height: 100%; }
+#roofStars button { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; background: none; border-radius: 50%; }
+#roofStars button[aria-pressed="true"] { box-shadow: 0 0 0 2px rgba(255, 227, 174, 0.85); }
+#roofDialog header { position: absolute; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); gap: 6px; }
+#roofDialog header h2 { min-width: 118px; text-align: center; line-height: 1.2; }
+#roofDialog header h2 small { display: block; font-weight: 400; font-size: 12px; color: #b9bfe0; }
+#roofVoice { margin-left: auto; }
+.flip svg { transform: scaleX(-1); }
+.flip { flex: none; }
+#roofCard { position: absolute; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); display: grid; gap: 8px; width: min(460px, calc(100% / var(--far, 1) - 20px)); padding: 12px 14px; background: rgba(20, 18, 48, 0.86); border: 1px solid rgba(190, 200, 255, 0.2); border-radius: 18px; transform: translateX(-50%); }
+#roofText { min-height: 22px; overflow-wrap: anywhere; line-height: 1.4; }
+#roofText small { display: block; color: #b9bfe0; }
+#roofCard > .us-quiet { justify-self: start; padding: 0; }
+#roofForm { display: grid; gap: 8px; }
+#roofForm[hidden] { display: none; }
+#roofForm textarea { resize: none; }
+#roofForm input { flex: 1 1 140px; width: auto; }
+
+/* ---------- Bioskop sofa ---------- */
+
+#filmDialog { width: min(980px, calc(100% / var(--far, 1) - 16px)); max-height: calc((var(--app-h, 100dvh) - 12px) / var(--far, 1)); padding: 8px 12px 14px; overflow-y: auto; }
+#filmDialog > * { flex-shrink: 0; }
+#filmDialog header { gap: 6px; }
+#filmDialog header h2 { flex: 1; }
+#filmScreen { position: relative; width: min(100%, max(220px, calc((var(--app-h, 100dvh) / var(--far, 1) - 250px) * 16 / 9))); aspect-ratio: 16 / 9; margin: 6px auto 0; overflow: hidden; background: #0c0911; border-radius: 12px; }
+#filmScreen iframe, #filmFrame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+#filmEmpty { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: var(--muted); }
+#filmBar { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+#filmBar button { min-height: 44px; }
+#filmBar .primary { display: grid; place-items: center; width: 52px; padding: 0; }
+#filmSeek { flex: 1; min-width: 60px; min-height: 34px; padding: 0; accent-color: var(--amber); background: none; border: 0; }
+#filmTime { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+#filmStart { margin-top: 8px; }
+#filmStatus { min-height: 21px; margin-top: 6px; color: var(--muted); font-size: 14px; text-align: center; }
+#filmForm label { display: block; margin: 6px 0; font-weight: 600; font-size: 14px; }
+#filmRecent { margin-top: 10px; }
+#filmRecent button { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; }
+
+@media (max-width: 430px) {
+  #usBtn span { display: none; }
+  .us-ask { font-size: 18px; }
+  #roofVoice span { display: none; }
+  #filmBar { flex-wrap: wrap; }
+  #filmSeek { order: 5; flex-basis: 100%; }
+  #filmTime { margin-left: auto; }
+}
+/* HP direbahkan: videonya di kiri, kendalinya di kanan */
+@media (max-height: 480px) and (min-aspect-ratio: 5/4) {
+  #filmBar { flex-wrap: wrap; gap: 6px; }
+  #filmBar button { display: grid; place-items: center; flex: 1; padding: 0; }
+  #filmDialog { min-height: calc(36vw + 24px); padding-left: calc(60% + 24px); }
+  #filmScreen { position: absolute; top: 12px; left: 12px; width: 60%; margin: 0; }
+  #filmSeek { order: 5; flex-basis: 55%; }
+  #filmTime { order: 6; font-size: 12px; }
+  #roofCard { left: auto; right: max(10px, env(safe-area-inset-right)); width: min(300px, 40%); transform: none; }
+}

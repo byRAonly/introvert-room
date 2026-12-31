@@ -1,15 +1,26 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import express from 'express';
 import { Server } from 'socket.io';
 import {
-  CAT_SPEED, CAT_SPOTS, CHORDS, COLORS, EMOTES, GENDERS, HAIRS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, REACTIONS, SEATS, SIT_RANGE, SPAWNS, TRACKS, VOTE_MIN_PLAYERS, clampToFloor, findPath, hairFor,
+  BOWL, CAT_SPEED, CAT_SPOTS, CHORDS, COLORS, EMOTES, GENDERS, HAIRS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, PUZZLE, REACTIONS, SEATS, SIT_RANGE, SPAWNS, TRACKS, VOTE_MIN_PLAYERS, clampToFloor, findPath, hairFor,
 } from './public/world.js';
+import { BRICKS, MODELS, cleanBrick, currentLayer, landing } from './public/bricks-data.js';
+import { LAST, boxAct, boxMoved, boxStep, setBox } from './public/box-data.js';
+import { YARN_LAST, setYarn, yarnAct, yarnMoved, yarnStep, yarnTug } from './public/yarn-data.js';
+import {
+  CHAPTERS, GLYPHS, MIRRORS, QUEST, ROLES, STAGES, inReach, isMirrors, onPlate, postsOf, spotOf, standOf, stepZone, traceBeam, turnerOf,
+} from './public/quest-data.js';
 import { censor } from './kata-kasar.js';
+import { attachSaga } from './saga-server.js';
+import { attachCouple, whoIs } from './couple-server.js';
 
+const PASSWORD_MIN = 8;
+const PASSWORD_MAX = 64;
 const CAT_COMBO = 5; // jumlah elusan beruntun sampai kucing berguling
 const CAT_COMBO_GAP = 3000; // ms
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -19,7 +30,9 @@ try {
   process.loadEnvFile(path.join(rootDir, '.env')); // variabel yang sudah ada tidak ditimpa
 } catch { /* .env tidak wajib */ }
 const PORT = Number(process.env.PORT) || 3000;
-const PASSWORD = process.env.ROOM_PASSWORD ?? '';
+const FIRST_PASSWORD = process.env.ROOM_PASSWORD ?? ''; // opsional: kata sandi host ruangan pertama
+const MAX_ROOMS = Number(process.env.MAX_ROOMS) || 200;
+const ROOMS_PER_DAY = Number(process.env.ROOMS_PER_DAY) || 10; // ruangan baru per IP
 // Aktifkan hanya di belakang Nginx yang mengisi X-Real-IP sendiri.
 const minutes = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback) * 60_000;
 const DATA_FILE = path.join(process.env.DATA_DIR || path.join(rootDir, 'data'), 'rooms.json');
@@ -29,6 +42,8 @@ const KEEP_MESSAGES = 50; // pesan yang masih bisa dibalas & diberi reaksi
 const VOTE_MS = (Number(process.env.VOTE_SECONDS) || 45) * 1000;
 const VOTE_PAUSE = 3 * 60_000; // jeda sebelum orang yang sama bisa divoting lagi
 const BAN_MS = 15 * 60_000;
+const HINT_MS = (Number(process.env.HINT_SECONDS) || 120) * 1000; // petualangan: petunjuk ditawarkan setelah selama ini
+const MEAL_MS = minutes(process.env.CAT_MEAL_MINUTES, 180); // jeda sampai kucing mau makan lagi
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 // Server TURN (coturn): perantara suara & layar saat dua browser tidak bisa tersambung langsung.
 const TURN_HOST = process.env.TURN_HOST ?? '';
@@ -42,7 +57,63 @@ const app = express();
 app.disable('x-powered-by');
 app.get('/healthz', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
 app.use('/vendor/noise', express.static(path.join(rootDir, 'node_modules/@sapphi-red/web-noise-suppressor/dist')));
+/** Pustaka 3D (2 MB) dikirim terkompresi supaya cepat dimuat di HP dan TV. */
+const packed = new Map();
+app.get(/^\/vendor\/three\/(three\.(?:module|core)\.js)$/, (req, res, next) => {
+  const name = req.params[0];
+  fs.stat(path.join(rootDir, 'node_modules/three/build', name), (err, info) => {
+    if (err) return next();
+    res.set({ 'Cache-Control': 'public, max-age=86400', Vary: 'Accept-Encoding', ETag: `"${name}-${info.size}"` });
+    if (req.fresh) return res.status(304).end();
+    res.type('js');
+    if (!req.acceptsEncodings('gzip')) return res.sendFile(name, { root: path.join(rootDir, 'node_modules/three/build'), cacheControl: false });
+    if (!packed.has(name)) packed.set(name, gzipSync(fs.readFileSync(path.join(rootDir, 'node_modules/three/build', name))));
+    return res.set('Content-Encoding', 'gzip').end(packed.get(name));
+  });
+});
 app.use(express.static(publicDir));
+
+/* Gambar puzzle unggahan. Nama berkasnya acak dan hanya diberitahukan ke orang di ruangannya. */
+app.get('/photos/:id', (req, res) => {
+  if (!/^[0-9a-f]{32}$/.test(req.params.id)) return res.sendStatus(404);
+  res.set({ 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+  res.type('jpg').sendFile(`${req.params.id}.jpg`, { root: PHOTO_DIR }, (err) => {
+    if (err && !res.headersSent) res.set('Cache-Control', 'no-store').sendStatus(404);
+  });
+});
+/** Unggahan butuh karcis sekali pakai dari socket, jadi hanya pemain di meja yang bisa mengirim. */
+app.post('/photos', (req, res, next) => {
+  const ticket = tickets.get(req.query.ticket);
+  tickets.delete(req.query.ticket);
+  if (!ticket || ticket.until < Date.now()) return res.status(403).json(fail('ticket', 'Unggahannya kedaluwarsa. Coba lagi.'));
+  req.ticket = ticket;
+  next();
+}, express.raw({ type: 'image/jpeg', limit: PUZZLE.photoBytes }), (req, res) => {
+  const room = rooms.get(req.ticket.room);
+  const player = room?.players.get(req.ticket.player);
+  if (!player) return res.status(403).json(fail('not_in_room', 'Kamu sudah tidak di ruangan.'));
+  const data = req.body;
+  const jpeg = Buffer.isBuffer(data) && data.length > 100 && data.readUIntBE(0, 3) === 0xffd8ff;
+  if (!jpeg) return res.status(400).json(fail('invalid', 'Berkas itu bukan gambar yang didukung.'));
+  const photos = room.saved.photos ??= [];
+  if (photos.length >= PUZZLE.maxPhotos) return res.status(409).json(fail('full', photosFull));
+  const id = randomBytes(16).toString('hex');
+  try {
+    fs.mkdirSync(PHOTO_DIR, { recursive: true });
+    fs.writeFileSync(path.join(PHOTO_DIR, `${id}.jpg`), data);
+  } catch (err) {
+    console.error('Gagal menyimpan gambar:', err.message);
+    return res.status(500).json(fail('save_failed', 'Gambarnya gagal disimpan di server. Coba lagi.'));
+  }
+  photos.push({ id, name: player.name, by: player.author });
+  save(room);
+  sendPhotos(room);
+  res.json({ ok: true, id });
+});
+app.use((err, _req, res, next) => {
+  if (err.type !== 'entity.too.large') return next(err);
+  res.status(413).json(fail('too_large', 'Gambarnya terlalu besar.'));
+});
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -53,22 +124,111 @@ const io = new Server(server, {
 });
 
 /**
- * code -> { code, players: Map<socketId, Player>, saved, history, cat, music, game, invite, vote, spared }
- * `saved` (catatan & gambar) ditulis ke disk. Sisanya hanya di memory dan hilang saat room kosong,
+ * id -> { code: id, players: Map<socketId, Player>, saved, history, cat, music, game, invite, vote, spared }
+ * `saved` (catatan, gambar, puzzle & rakitan balok) ditulis ke disk. Sisanya hanya di memory dan hilang saat room kosong,
  * termasuk `history`: beberapa pesan chat terakhir untuk orang yang baru masuk.
  */
 const rooms = new Map();
-const ROOM = 'UTAMA'; // semua orang masuk ke sini; juga kunci catatan yang tersimpan, jadi jangan diganti
+const FIRST_ROOM = 'UTAMA'; // id ruangan dari versi lama; juga kunci catatannya, jadi jangan diganti
+
+/* ---------- Ruangan: kata sandi host & kode undangan ---------- */
+
+const KEEP_MS = 60 * 24 * 3600_000; // ruangan yang 60 hari tidak dipakai dibersihkan
+const ACCESS_FILE = path.join(path.dirname(DATA_FILE), 'access.json');
+const PHOTO_DIR = path.join(path.dirname(DATA_FILE), 'photos');
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // tanpa I, L, O, 0, 1
+const MAX_OLD_CODES = 20;
+const homes = new Map(); // id -> { id, salt, hash, code, old, usedAt }
+
+const hashPassword = (password, salt) => scryptSync(password, salt, 32).toString('hex');
+const newPassword = (password) => {
+  const salt = randomBytes(16).toString('hex');
+  return { salt, hash: hashPassword(password, salt) };
+};
+const passwordValid = (value) => typeof value === 'string' && value.length >= PASSWORD_MIN && value.length <= PASSWORD_MAX;
+const passwordOk = (home, value) => typeof value === 'string' && value.length <= 200
+  && timingSafeEqual(Buffer.from(hashPassword(value, home.salt), 'hex'), Buffer.from(home.hash, 'hex'));
+
+/** Kode lama tetap mengenali ruangannya untuk host (yang masih harus tahu kata sandinya), tapi tidak untuk tamu. */
+function findHome(value, asHost) {
+  if (typeof value !== 'string' || value.length > 40) return null;
+  const code = value.toUpperCase().replace(/[\s-]/g, '');
+  return [...homes.values()].find((h) => h.code === code || (asHost && h.old.includes(code))) ?? null;
+}
+function newCode() {
+  let code;
+  do code = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join(''); while (findHome(code, true));
+  return code;
+}
+
+function writeHomes(list) {
+  try {
+    fs.mkdirSync(path.dirname(ACCESS_FILE), { recursive: true });
+    fs.writeFileSync(`${ACCESS_FILE}.tmp`, JSON.stringify({ rooms: list }), { mode: 0o600 });
+    fs.renameSync(`${ACCESS_FILE}.tmp`, ACCESS_FILE);
+    return true;
+  } catch (err) {
+    console.error('Gagal menyimpan data ruangan:', err.message);
+    return false;
+  }
+}
+/** Simpan dulu, baru berlaku. Mengembalikan false kalau gagal menulis. */
+function saveHome(home) {
+  if (!writeHomes([...new Map(homes).set(home.id, home).values()])) return false;
+  homes.set(home.id, home);
+  return true;
+}
+
+try {
+  const data = JSON.parse(fs.readFileSync(ACCESS_FILE, 'utf8'));
+  // Versi lama hanya punya satu ruangan, tanpa daftar
+  const list = Array.isArray(data?.rooms) ? data.rooms : [{ ...data, id: FIRST_ROOM, old: [], usedAt: Date.now() }];
+  for (const h of list) {
+    if (![h.id, h.salt, h.hash, h.code].every((v) => typeof v === 'string' && v)) throw new Error('isinya tidak lengkap');
+    homes.set(h.id, h);
+  }
+} catch (err) {
+  if (err.code !== 'ENOENT') {
+    // Jangan lanjut: menyimpan ruangan baru akan menimpa ruangan yang tidak terbaca
+    console.error(`${ACCESS_FILE} tidak terbaca (${err.message}). Perbaiki, atau pindahkan untuk mulai dari kosong.`);
+    process.exit(1);
+  }
+}
+if (!homes.size && FIRST_PASSWORD) {
+  const home = { id: FIRST_ROOM, ...newPassword(FIRST_PASSWORD), code: newCode(), old: [], usedAt: Date.now() };
+  if (!saveHome(home)) process.exit(1);
+  console.log(`Ruangan pertama dibuat dengan ROOM_PASSWORD. Kode ruangannya: ${home.code}`);
+}
+
+const deletePhoto = (id) => fs.rm(path.join(PHOTO_DIR, `${id}.jpg`), { force: true }, (err) => {
+  if (err) console.error('Gagal menghapus gambar:', err.message);
+});
+
+function removeUnusedRooms() {
+  const unused = [...homes.values()].filter((h) => !rooms.has(h.id) && Date.now() - h.usedAt > KEEP_MS);
+  if (!unused.length || !writeHomes([...homes.values()].filter((h) => !unused.includes(h)))) return;
+  for (const { id } of unused) {
+    homes.delete(id);
+    for (const photo of savedRooms.get(id)?.photos ?? []) deletePhoto(photo.id);
+    savedRooms.delete(id);
+  }
+  writeSaved();
+}
+setInterval(removeUnusedRooms, 3600_000).unref();
+
+/** Kode undangan hanya dikirim ke host. */
+function sendCode(room) {
+  const { code } = homes.get(room.code);
+  for (const p of room.players.values()) if (p.host) io.to(p.id).emit('access', { code });
+}
 
 /* ---------- Penyimpanan catatan & gambar ---------- */
 
-const KEEP_MS = 60 * 24 * 3600_000; // room yang 60 hari tidak dipakai dibersihkan
-const MAX_SAVED = 200;
-const savedRooms = new Map(); // code -> { notes, nextNoteId, strokes, usedAt }
+const savedRooms = new Map(); // code -> { notes, nextNoteId, strokes, puzzle, bricks, photos, quest, usedAt }
 
 try {
   for (const [code, s] of Object.entries(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')))) {
-    if (Date.now() - s.usedAt < KEEP_MS) savedRooms.set(code, s);
+    if (homes.has(code) || Date.now() - s.usedAt < KEEP_MS) savedRooms.set(code, s);
   }
 } catch (err) {
   if (err.code !== 'ENOENT') {
@@ -77,12 +237,14 @@ try {
   }
 }
 
+const hasContent = (s) => Boolean(s.notes.length || s.strokes.length || s.puzzle || s.bricks || s.photos?.length || s.quest || s.saga || s.gifts?.length || s.couple || s.cat || s.films?.length);
+
 let saveTimer = null;
 function writeSaved() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  const used = [...savedRooms].filter(([, s]) => s.notes.length || s.strokes.length)
-    .sort((a, b) => b[1].usedAt - a[1].usedAt).slice(0, MAX_SAVED);
+  const used = [...savedRooms].filter(([, s]) => hasContent(s))
+    .sort((a, b) => b[1].usedAt - a[1].usedAt).slice(0, MAX_ROOMS);
   try {
     fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
     fs.writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(Object.fromEntries(used)));
@@ -112,8 +274,8 @@ function cleanText(value, max) {
   return censor(Array.from(text).slice(0, max).join('').trim());
 }
 
-const publicPlayer = ({ id, name, gender, hair, color, seat, item, voice, channel, sharing, x, y, dir }) => ({
-  id, name, gender, hair, color, seat, item, voice, channel, sharing, x, y, dir,
+const publicPlayer = ({ id, name, gender, hair, color, seat, item, voice, channel, sharing, x, y, dir, mate, touch }) => ({
+  id, name, gender, hair, color, seat, item, voice, channel, sharing, x, y, dir, mate, touch,
 });
 
 const VOICE_CHANNELS = ['santai', 'meeting'];
@@ -154,30 +316,29 @@ const broadcastState = (room) => {
   io.to(room.code).emit('state', roomState(room));
 };
 
-/** Info untuk layar masuk: perlu kata sandi atau tidak, dan warna yang sudah dipakai. */
 const takenColors = (room) => [...(room?.players.values() ?? [])].map((p) => p.color);
-const lobbyInfo = () => ({ password: Boolean(PASSWORD), taken: takenColors(rooms.get(ROOM)) });
-const broadcastLobby = () => io.to('lobby').emit('lobby', lobbyInfo());
 
 const digest = (text) => createHash('sha256').update(text).digest();
-const passwordOk = (value) => !PASSWORD || (typeof value === 'string' && timingSafeEqual(digest(value), digest(PASSWORD)));
 
-/** Cegah tebak-tebakan kata sandi: maksimal 10 kali salah per IP dalam 5 menit. */
-const MAX_FAILS = 10;
-const FAIL_WINDOW = 5 * 60_000;
-const failures = new Map(); // ip -> { count, resetAt }
-setInterval(() => {
-  for (const [ip, f] of failures) if (f.resetAt < Date.now()) failures.delete(ip);
-}, 60_000).unref();
-const activeFailure = (ip) => {
-  const f = failures.get(ip);
-  return f && f.resetAt > Date.now() ? f : null;
-};
-function recordFailure(ip) {
-  const f = activeFailure(ip) ?? { count: 0, resetAt: Date.now() + FAIL_WINDOW };
-  f.count++;
-  failures.set(ip, f);
+/** Hitungan per IP yang kembali ke nol setelah `windowMs`. */
+function createCounter(windowMs) {
+  const entries = new Map(); // ip -> { count, resetAt }
+  setInterval(() => {
+    for (const [ip, e] of entries) if (e.resetAt < Date.now()) entries.delete(ip);
+  }, 60_000).unref();
+  const active = (ip) => (entries.get(ip)?.resetAt > Date.now() ? entries.get(ip) : null);
+  return {
+    count: (ip) => active(ip)?.count ?? 0,
+    add(ip) {
+      const e = active(ip) ?? { count: 0, resetAt: Date.now() + windowMs };
+      e.count++;
+      entries.set(ip, e);
+    },
+  };
 }
+const MAX_FAILS = 10; // cegah tebak-tebakan kode & kata sandi
+const failures = createCounter(5 * 60_000);
+const creations = createCounter(24 * 3600_000);
 const clientIp = (socket) =>
   (TRUST_PROXY && socket.handshake.headers['x-real-ip']) || socket.handshake.address;
 
@@ -191,11 +352,10 @@ function removePlayer(socket) {
     clearTimeout(room.music?.handle);
     clearTimeout(room.vote?.handle);
     clearTimeout(room.invite?.handle);
+    couple.close(room);
     rooms.delete(room.code);
-    const { notes, strokes } = room.saved;
-    if (!notes.length && !strokes.length) savedRooms.delete(room.code);
+    if (!hasContent(room.saved)) savedRooms.delete(room.code);
   } else broadcastState(room);
-  broadcastLobby();
 }
 
 /* ---------- Kucing jalan-jalan ---------- */
@@ -212,14 +372,17 @@ function scheduleCat(room, factor = 0.6 + Math.random() * 0.8) {
   room.cat.handle = setTimeout(() => moveCat(room), CAT_SECONDS * 1000 * factor);
 }
 
-function moveCat(room) {
+/** `to` = tempat yang dituju; tanpa itu kucing memilih sendiri. */
+function moveCat(room, to = null) {
   const { cat } = room;
-  if (Date.now() - cat.at < 8000) return scheduleCat(room, 0.2); // sedang dielus, jangan pergi dulu
+  if (cat.spot === to) return;
+  if (to === null && Date.now() - cat.at < 8000) return scheduleCat(room, 0.2); // sedang dielus, jangan pergi dulu
   const seated = new Set([...room.players.values()].filter((p) => p.seat).map((p) => SEATS[p.seat].kind));
-  const others = CAT_SPOTS.map((_, i) => i).filter((i) => i !== cat.spot);
+  const others = CAT_SPOTS.map((_, i) => i).filter((i) => i !== cat.spot && CAT_SPOTS[i] !== BOWL);
   const cozy = others.filter((i) => seated.has(CAT_SPOTS[i].kind));
   const pool = cozy.length && Math.random() < 0.75 ? cozy : others;
-  const next = pool[Math.floor(Math.random() * pool.length)];
+  const wanted = Math.random() < 0.6 ? couple.catWants(room, others) : null; // menyusul orang kesayangannya
+  const next = to ?? wanted ?? pool[Math.floor(Math.random() * pool.length)];
   const from = CAT_SPOTS[cat.spot];
   const { x, y } = CAT_SPOTS[next];
   const points = [{ x: from.x, y: from.y }, ...findPath(from, { x, y }), { x, y }];
@@ -228,7 +391,7 @@ function moveCat(room) {
   Object.assign(cat, { spot: next, path: points, duration: (length / CAT_SPEED) * 1000, combo: 0 });
   cat.arrivesAt = Date.now() + cat.duration;
   io.to(room.code).emit('cat', catInfo(room));
-  scheduleCat(room);
+  scheduleCat(room, to === null ? undefined : 0.35);
 }
 
 /* ---------- Musik bersama ---------- */
@@ -289,12 +452,17 @@ function endVote(room, passed) {
     room.spared.set(vote.token, Date.now() + VOTE_PAUSE);
     return;
   }
-  const target = [...room.players.values()].find((p) => p.token === vote.token);
-  const shared = [...room.players.values()].some((p) => p !== target && p.ip === vote.ip);
-  bans.push({ code: room.code, token: vote.token, ip: shared ? null : vote.ip, until: Date.now() + BAN_MS });
+  banish(room, vote);
+}
+
+/** Keluarkan dan tolak selama BAN_MS. `by` = nama host, atau null kalau lewat voting. */
+function banish(room, { token, ip }, by = null) {
+  const target = [...room.players.values()].find((p) => p.token === token);
+  const shared = [...room.players.values()].some((p) => p !== target && p.ip === ip);
+  bans.push({ code: room.code, token, ip: shared ? null : ip, until: Date.now() + BAN_MS });
   const socket = target && io.sockets.sockets.get(target.id);
   if (!socket) return;
-  socket.emit('kicked', { minutes: BAN_MS / 60_000 });
+  socket.emit('kicked', { minutes: BAN_MS / 60_000, by });
   socket.disconnect(true);
 }
 
@@ -347,6 +515,293 @@ function syncGame(room) {
     const side = game.x !== x ? 'x' : 'o';
     endGame(room, { id: game[side], name: game.names[side] });
   }
+  for (const [i, id] of room.holds) {
+    if (id === x || id === o) continue;
+    room.holds.delete(i); // ditinggal pemegangnya: kepingnya tergeletak di posisi terakhir
+    toTable(room, 'puzzle_piece', pieceInfo(room, i));
+  }
+  for (const id of room.questOpen) if (!room.players.has(id)) closeQuest(room, id);
+  saga.sync(room);
+  couple.sync(room);
+}
+
+/* ---------- Petualangan "Di Balik Jam Dinding" ---------- */
+
+const HINTS = [[
+  'Si Gema melihat simbol melayang di atas jurang. Sebutkan simbolnya, lalu Si Terang berdiri di tempat lentera dan memilih simbol yang sama.',
+  'Si Terang melihat salah satu lonceng di pulau bercahaya. Beri tahu Si Gema lonceng yang mana.',
+  'Tempat lentera yang baru muncul di sebelah yang lama. Simbolnya juga baru, dan lagi-lagi hanya Si Gema yang melihatnya.',
+  'Ada tuas di atas dan di bawah, dua-duanya di sisi kanan. Kalian perlu siap di tuas masing-masing.',
+  'Seberangi jembatan besi, lalu masing-masing berdiri di satu pelat di depan pintu jam.',
+], [
+  'Si Terang berdiri di depan sebuah roda dan menyebutkan simbolnya. Si Gema tahu simbol tujuannya, lalu memutar engkol bernomor sama sampai cocok.',
+  'Dua engkol sekarang ikut memutar roda sebelahnya. Mulai dari roda di ujung yang tidak ikut terputar oleh engkol lain, lalu lanjut ke sebelahnya.',
+  'Perannya terbalik. Sekarang Si Gema yang berdiri di depan roda dan menyebutkan simbolnya, Si Terang yang memutar.',
+  'Seberangi jembatan besi, lalu masing-masing berdiri di satu pelat di depan pintu jam.',
+], [
+  'Si Terang berdiri di tempat lentera supaya melihat cahaya dan arah cermin. Si Gema tahu kristal yang benar. Sebutkan nomor cermin yang perlu diputar.',
+  'Samakan lebarnya dulu: hitung garis yang dicapai bandul. Lalu samakan temponya sambil menghitung bareng. Kalau sudah sama, Si Gema memukul gong.',
+  'Perannya terbalik. Si Gema berdiri di tempat garpu tala dan melihat gelombangnya, Si Terang memutar cermin dan tahu kristal yang benar.',
+  'Seberangi jembatan besi, lalu masing-masing berdiri di satu pelat di depan pintu jam.',
+], [
+  'Yang besar menggendong yang kecil, lalu melemparnya ke rak dari tanda panah. Yang kecil menurunkan tali di ujung kanan.',
+  'Berdiri di dua cermin ungu di rak tengah, satu orang satu.',
+  'Ukuran kalian sudah bertukar. Gendong dan lempar lagi ke rak paling atas, lalu turunkan tali di ujung kiri.',
+  'Naik ke rak paling atas, lalu masing-masing berdiri di satu pelat di depan pintu.',
+  'Yang kecil berdiri di tuts di bawah rak yang ada nadanya. Yang besar menginjak tuts tepat di sebelahnya.',
+  'Injak tuts yang menyala, bergantian: yang besar, lalu yang kecil.',
+  'Berdiri di dua cermin ungu di lantai, satu orang satu.',
+  'Penumpang ada di pinggir rel. Yang besar mengarahkan rel ke sana dengan tuas, yang kecil menjalankan keretanya.',
+  'Arahkan tuas di kiri atas ke tengah, lalu yang besar menahan rel yang putus selama kereta lewat.',
+  'Yang besar mengambil balok, drum, dan buku. Yang kecil mengambil koin, kancing, dan cincin di celah lantai. Taruh semuanya di sarang.',
+  'Yang besar berdiri di bawah sayap kiri dan menahannya. Selama ditahan, yang kecil memanjat dari sebelahnya.',
+  'Ketuk bagian yang menyala. Mulai dari yang besar di perut, lalu yang kecil di kepala, bergantian.',
+  'Masing-masing memilih satu gaya. Mau kompak? Sepakati dulu lewat voice.',
+], [
+  'Kancing diambil dengan mendekatinya. Kalau benang nyangkut di gulungan, saling mendekat supaya lepas.',
+  'Dua pelat ada di dekat pintu atas. Berdiri satu orang satu.',
+  'Yang satu mengetuk gulungan besar untuk pegangan dan diam di sana. Yang lain mengetuk ujung rak untuk berayun.',
+  'Yang sudah di atas pegangan di gulungan di raknya, supaya temannya bisa menyusul.',
+  'Dua pelat ada di rak paling atas. Berdiri satu orang satu.',
+  'Satu naik ketapel. Yang lain mundur ke arah berlawanan dari keranjang, lihat lingkaran putihnya, lalu tekan Lepas!',
+  'Dua pelat ada di lapangan bawah. Berdiri satu orang satu.',
+  'Jalan satu per satu. Kalau batangnya menguning, berhenti dan tekan Elus kucing beberapa kali.',
+  'Bolanya selalu di tengah kalian berdua. Berdirilah di dua sisi lingkaran yang menyala.',
+]];
+const pick = (list) => list[randomInt(list.length)];
+/** Bab 4 dan 5 punya aturan sendiri; `gift` = hadiah yang muncul di ruangan setelah tamat. */
+const STORIES = {
+  3: { last: LAST, act: boxAct, moved: boxMoved, step: boxStep, gift: 'music' },
+  4: { last: YARN_LAST, act: yarnAct, moved: yarnMoved, step: yarnStep, gift: 'ribbon' },
+};
+
+/** Teka-teki berikutnya di bab 2 dan 3. Setelah yang terakhir, jembatannya turun. */
+function setStage(quest, stage) {
+  if (quest.chapter === 3) {
+    quest.big ??= 'terang';
+    setBox(quest, stage);
+    return;
+  }
+  if (quest.chapter === 4) {
+    setYarn(quest, stage);
+    return;
+  }
+  quest.stage = stage;
+  if (stage >= STAGES) {
+    quest.bridge = true;
+  } else if (quest.chapter === 1) {
+    quest.target = QUEST.wheels.map(() => randomInt(GLYPHS.length));
+    quest.wheels = quest.target.map((g) => (g + 1 + randomInt(GLYPHS.length - 1)) % GLYPHS.length);
+    // Tahap kedua: dua engkol ikut memutar roda sebelahnya, ke kanan atau ke kiri. Selalu bisa diselesaikan berurutan.
+    quest.link = stage === 1 ? pick([1, -1]) : 0;
+  } else if (stage === 1) {
+    quest.shadow = [randomInt(3), randomInt(3)];
+    quest.swing = quest.shadow.map((v) => (v + 1 + randomInt(2)) % 3);
+  } else {
+    const all = Array.from({ length: 2 ** MIRRORS.length }, (_, n) => MIRRORS.map((_m, i) => (n >> i) & 1));
+    const far = new Map(); // kristal -> paling sedikit berapa cermin yang harus diputar
+    do {
+      quest.mirrors = pick(all);
+      far.clear();
+      for (const m of all) {
+        const { exit } = traceBeam(m, stage);
+        far.set(exit, Math.min(far.get(exit) ?? 9, m.filter((v, i) => v !== quest.mirrors[i]).length));
+      }
+    } while (![...far.values()].some((n) => n >= 2));
+    quest.crystal = pick([...far].filter(([, n]) => n >= 2).map(([exit]) => exit));
+  }
+}
+function newQuest(chapter = 0) {
+  const first = pick(GLYPHS);
+  const quest = {
+    chapter, game: randomBytes(4).toString('hex'),
+    pos: chapter
+      ? { terang: { ...QUEST.apart.terang, zone: 'start' }, gema: { ...QUEST.apart.gema, zone: 'top' } }
+      : { terang: { ...QUEST.spawn.terang, zone: 'start' }, gema: { ...QUEST.spawn.gema, zone: 'start' } },
+    signs: chapter ? [] : [first, pick(GLYPHS.filter((g) => g !== first))], bell: randomInt(QUEST.bells.length),
+    turns: [0, 0, 0], won: null, // putaran tiap roda; susunan terakhir yang benar
+    glyph: null, raised: false, bridge: false, done: false, ready: { terang: false, gema: false },
+    step: 0, hints: 0, votes: [], stepAt: Date.now(),
+  };
+  if (chapter) setStage(quest, 0);
+  return quest;
+}
+/** Bosan di tengah jalan tidak apa-apa: bab yang ditinggal disimpan di `questShelf`. */
+function switchChapter(room, chapter) {
+  const { saved } = room;
+  const shelf = saved.questShelf ??= {};
+  shelf[saved.quest.chapter] = saved.quest;
+  saved.quest = shelf[chapter] && !shelf[chapter].done ? shelf[chapter] : newQuest(chapter);
+  delete shelf[chapter];
+  Object.assign(saved.quest, { stepAt: Date.now(), votes: [], ready: { terang: false, gema: false } });
+}
+function freeRoles(room) {
+  room.questSlots = { terang: null, gema: null };
+  room.saved.quest.ready = { terang: false, gema: false };
+  callQuest(room, null);
+}
+const roleOf = (room, id) => Object.keys(ROLES).find((role) => room.questSlots[role] === id) ?? null;
+const questPlaying = (room) => Object.values(room.questSlots).every(Boolean);
+
+/** Jembatan cahaya menyala selama Si Terang di tempatnya dengan simbol yang tepat, dan tidak padam selama diinjak. */
+function questLight(quest) {
+  const stand = standOf(quest.pos.terang);
+  const lit = quest.signs.map((sign, i) => stand === i && quest.glyph === sign && (!i || quest.raised));
+  return { lit, solid: lit.map((on, i) => on || quest.pos.gema.zone === `light${i}`) };
+}
+const questState = (quest) => ({ ...quest, ...questLight(quest) });
+/** Rahasia bab 2 dan 3: yang memutar tahu tujuannya, yang melihat tahu keadaannya. */
+function stageView(quest, role) {
+  const { chapter, stage, turns, won } = quest;
+  if (!chapter) return { turns: [] };
+  if (STORIES[chapter]) {
+    const { trip, picks, ...box } = quest.box;
+    if (trip !== undefined) box.trip = trip && { ...trip, elapsed: Date.now() - trip.at };
+    if (picks) { // gaya dansa teman baru terlihat setelah dua-duanya memilih
+      box.mine = picks[role] ?? null;
+      box.waiting = Object.entries(picks).some(([r, pick]) => r !== role && pick !== null);
+    }
+    return { stage, spot: -1, turns, won, big: quest.big, warp: quest.warp, box };
+  }
+  const spot = spotOf(quest);
+  const view = { stage, spot, turns, won };
+  if (!role || stage >= STAGES) return view;
+  const turner = role === turnerOf(stage);
+  if (chapter === 1) return turner ? { ...view, target: quest.target } : { ...view, faces: quest.wheels.map((g, i) => (i === spot ? g : null)) };
+  if (stage === 1) return role === 'terang' ? { ...view, swing: quest.swing } : { ...view, shadow: quest.shadow };
+  return turner ? { ...view, crystal: quest.crystal } : { ...view, mirrors: spot === 0 ? quest.mirrors : null };
+}
+/** Tiap peran hanya menerima rahasianya sendiri. */
+function questView(room, id) {
+  const { quest } = room.saved;
+  const role = roleOf(room, id);
+  const slots = Object.fromEntries(Object.entries(room.questSlots).map(([r, pid]) => [r, pid && { id: pid, name: room.players.get(pid)?.name ?? '' }]));
+  const { chapter, game, pos, glyph, raised, bridge, done, ready, step, hints, votes, stepAt } = quest;
+  return {
+    chapter, finished: room.saved.questDone ?? [],
+    game, pos, glyph, raised, bridge, done, ready, step, role, slots, ...questLight(quest), ...stageView(quest, role),
+    playing: questPlaying(room),
+    signs: role === 'gema' && !chapter ? quest.signs.map((s, i) => (step === [0, 2][i] ? s : null)) : null,
+    bell: role === 'terang' && !chapter && step === 1 ? quest.bell : null,
+    hint: hints ? HINTS[chapter][step] : null, voted: votes.includes(role), asked: votes.length > 0,
+    stepFor: Date.now() - stepAt, hintAfter: HINT_MS,
+  };
+}
+function sendQuest(room) {
+  for (const id of room.questOpen) io.to(id).emit('quest', questView(room, id));
+}
+/** Ajakan untuk yang belum membuka petualangan; null = sudah tidak ada yang menunggu. */
+function callQuest(room, name) {
+  for (const p of room.players.values()) if (!room.questOpen.has(p.id)) io.to(p.id).emit('quest_call', name);
+}
+/** Kejadian sesaat (lompat, nada, klakson) untuk semua yang menonton petualangan. */
+const questFx = (room) => (info) => {
+  for (const id of room.questOpen) io.to(id).emit('quest_fx', info);
+};
+function closeQuest(room, id) {
+  if (!room.questOpen.delete(id)) return;
+  const role = roleOf(room, id);
+  if (role) {
+    room.questSlots[role] = null;
+    room.saved.quest.ready = { terang: false, gema: false };
+    if (!Object.values(room.questSlots).some(Boolean)) callQuest(room, null);
+  }
+  sendQuest(room);
+}
+/** Hadiah tamat yang menetap di ruang tamu. */
+function giveGift(room, gift) {
+  const { saved } = room;
+  if (saved.gifts?.includes(gift)) return;
+  saved.gifts = [...(saved.gifts ?? []), gift];
+  io.to(room.code).emit('gifts', saved.gifts);
+}
+/** Dipanggil setelah sesuatu berubah: hitung langkahnya, lalu kabari keduanya. */
+function advanceQuest(room) {
+  const { quest } = room.saved;
+  const { pos, ready } = quest;
+  for (const role of Object.keys(ROLES)) if (ready[role] && !inReach(pos[role], QUEST.winches[role])) ready[role] = false;
+  if (ready.terang && ready.gema) quest.bridge = true;
+  if (quest.chapter === 1 && quest.stage < STAGES && quest.wheels.every((g, i) => g === quest.target[i])) {
+    quest.won = { stage: quest.stage, wheels: quest.wheels };
+    setStage(quest, quest.stage + 1);
+  } else if (isMirrors(quest) && spotOf(quest) === 0 && traceBeam(quest.mirrors, quest.stage).exit === quest.crystal) {
+    quest.won = { stage: quest.stage, mirrors: quest.mirrors, crystal: quest.crystal };
+    setStage(quest, quest.stage + 1);
+  }
+  const plates = [onPlate(pos.terang), onPlate(pos.gema)];
+  const story = STORIES[quest.chapter];
+  if ((story && quest.stage >= story.last) || (quest.bridge && plates.every((p) => p >= 0) && plates[0] !== plates[1])) {
+    quest.done = true;
+    if (story) giveGift(room, story.gift);
+    room.saved.questDone = [...new Set([...(room.saved.questDone ?? []), quest.chapter])];
+  }
+  const step = story ? story.step(quest) : quest.chapter ? quest.stage + (quest.done ? 1 : 0) : quest.done ? 5 : quest.bridge ? 4 : quest.raised ? (pos.gema.zone === 'top' ? 3 : 2) : pos.gema.zone === 'island' ? 1 : 0;
+  if (step > quest.step) Object.assign(quest, { step, hints: 0, votes: [], stepAt: Date.now() }); // tidak mundur walau Si Gema berbalik
+  save(room);
+  sendQuest(room);
+}
+
+/* ---------- Puzzle bersama di meja tengah ---------- */
+
+function toTable(room, event, ...args) {
+  for (const p of atTable(room)) if (p) io.to(p.id).emit(event, ...args);
+}
+
+const pieceInfo = (room, i) => ({ i, ...room.saved.puzzle.pieces[i], by: room.holds.get(i) ?? null });
+const puzzleInfo = (room) => {
+  const { puzzle } = room.saved;
+  return puzzle ? { ...puzzle, pieces: puzzle.pieces.map((_, i) => pieceInfo(room, i)) } : null;
+};
+
+/** Rakitan memakai model hanya menyimpan nomor baloknya; rakitan bebas (`model` null) menyimpan semuanya. */
+const bricksInfo = ({ saved: { bricks } }) => bricks && {
+  model: bricks.model,
+  bricks: bricks.model ? bricks.placed.map((n) => ({ ...MODELS[bricks.model].bricks[n], n })) : bricks.placed,
+};
+const toPartner = (room, player, event, data) => {
+  const other = atTable(room).find((p) => p && p !== player);
+  if (other) io.to(other.id).emit(event, data);
+};
+
+const tickets = new Map(); // karcis unggah -> { room, player, until }
+const photosFull = `Sudah ada ${PUZZLE.maxPhotos} gambar. Hapus salah satu dulu.`;
+/** Yang boleh menghapus: host dan pengunggahnya. */
+const mayRemove = (player, photo) => player.host || photo.by === player.author;
+const photosFor = (room, player) => (room.saved.photos ?? []).map((p) => ({ id: p.id, name: p.name, removable: mayRemove(player, p) }));
+function sendPhotos(room) {
+  for (const p of atTable(room)) if (p) io.to(p.id).emit('puzzle_photos', photosFor(room, p));
+}
+
+/** Keping disebar acak di bawah bingkai. */
+function newPuzzle(picture, size) {
+  const [cols, rows] = PUZZLE.sizes[size];
+  const count = cols * rows;
+  const top = PUZZLE.y + PUZZLE.ph + 15;
+  const across = Math.ceil(Math.sqrt((count * PUZZLE.w) / (PUZZLE.h - top)));
+  const down = Math.ceil(count / across);
+  const cellW = PUZZLE.w / across;
+  const cellH = (PUZZLE.h - top) / down;
+  const slots = Array.from({ length: count }, (_, i) => i);
+  for (let i = count - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [slots[i], slots[j]] = [slots[j], slots[i]];
+  }
+  return {
+    picture, size, seed: randomInt(2 ** 31),
+    pieces: slots.map((slot, z) => ({
+      x: Math.round(((slot % across) + 0.4 + Math.random() * 0.2) * cellW),
+      y: Math.round(top + (Math.floor(slot / across) + 0.4 + Math.random() * 0.2) * cellH),
+      z, placed: false,
+    })),
+  };
+}
+
+/** Pindahkan keping yang sedang dipegang pemain; false kalau datanya tidak sah. */
+function movePiece(room, player, { i, x, y }) {
+  if (!Number.isInteger(i) || room.holds.get(i) !== player.id || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const inside = (v, max) => Math.round(Math.max(20, Math.min(max - 20, v)));
+  Object.assign(room.saved.puzzle.pieces[i], { x: inside(x, PUZZLE.w), y: inside(y, PUZZLE.h) });
+  return true;
 }
 
 /** Token bucket sederhana per socket & per event. */
@@ -366,12 +821,36 @@ function createLimiter() {
 
 const fail = (error, message) => ({ ok: false, error, message });
 
+/** Satu pesan yang rusak tidak boleh menjatuhkan server untuk semua ruangan. */
+function safely(event, ack, run) {
+  try {
+    run();
+  } catch (err) {
+    console.error(`Gagal memproses ${event}:`, err);
+    ack?.(fail('server_error', 'Ada yang tidak beres di server. Coba lagi ya.'));
+  }
+}
+
+/* ---------- Petualangan 3D "Rumah Pukul 11.11" ---------- */
+
+const saga = attachSaga({ io, save, fail, hintMs: HINT_MS, onEnd: (room) => giveGift(room, 'clock') });
+
+/* ---------- Kita berdua ---------- */
+
+const couple = attachCouple({
+  io, save, fail, cleanText, broadcast: broadcastState, moveCat, startTrack, mealMs: MEAL_MS,
+});
+/** Surat yang waktunya tiba dan hari yang berganti muncul tanpa perlu masuk ulang. */
+setInterval(() => {
+  for (const room of rooms.values()) {
+    if (room.saved.couple || room.saved.cat) safely('us_tick', null, () => couple.tick(room));
+  }
+}, 15_000).unref();
+
 /* ---------- Socket.io ---------- */
 
 io.on('connection', (socket) => {
   const allow = createLimiter();
-  socket.join('lobby');
-  socket.emit('lobby', lobbyInfo());
 
   /**
    * Daftarkan event yang butuh pemain di dalam room. Handler boleh mengembalikan
@@ -385,26 +864,41 @@ io.on('connection', (socket) => {
       const player = room?.players.get(socket.id);
       if (!player) return ack(fail('not_in_room', 'Kamu belum masuk ruangan.'));
       if (!allow(event, perSecond, burst)) return ack(fail('rate_limited', 'Pelan-pelan ya, terlalu cepat.'));
-      ack(handler(data, player, room) ?? { ok: true });
+      safely(event, ack, () => ack(handler(data, player, room) ?? { ok: true }));
     });
   }
 
-  socket.on('join_room', (data, ack) => {
-    if (typeof ack !== 'function') return;
+  const join = (data, ack) => {
     if (!allow('join_room', 1, 6)) return ack(fail('rate_limited', 'Terlalu banyak percobaan. Tunggu sebentar.'));
     if (!data || typeof data !== 'object') return ack(fail('invalid', 'Data tidak valid.'));
 
     const ip = clientIp(socket);
-    if (activeFailure(ip)?.count >= MAX_FAILS) {
-      return ack(fail('locked', 'Terlalu banyak kata sandi salah. Coba lagi beberapa menit lagi.'));
+    if (failures.count(ip) >= MAX_FAILS) {
+      return ack(fail('locked', 'Terlalu banyak percobaan yang salah. Coba lagi beberapa menit lagi.'));
     }
-    if (!passwordOk(data.password)) {
-      recordFailure(ip);
-      return ack(fail('wrong_password', 'Kata sandinya belum tepat.'));
+    const creating = data.mode === 'create';
+    if (!creating && data.mode !== 'guest' && data.mode !== 'host') return ack(fail('old_page', 'Aplikasinya baru diperbarui. Muat ulang halaman ini ya.'));
+    let home;
+    if (creating) {
+      if (!passwordValid(data.password)) return ack(fail('invalid', `Kata sandinya minimal ${PASSWORD_MIN} karakter ya.`));
+      if (homes.size >= MAX_ROOMS) return ack(fail('server_full', 'Server ini sudah penuh, belum bisa membuat ruangan baru.'));
+      if (creations.count(ip) >= ROOMS_PER_DAY) return ack(fail('too_many_rooms', 'Kamu sudah membuat banyak ruangan hari ini. Coba lagi besok.'));
+      home = { id: `r-${randomBytes(8).toString('hex')}`, code: newCode(), old: [], usedAt: 0 }; // baru disimpan setelah isian lain sah
+    } else {
+      const asHost = data.mode === 'host';
+      home = findHome(data.code, asHost);
+      if (!home) {
+        failures.add(ip);
+        return ack(fail('wrong_code', asHost ? 'Kode ruangannya tidak ditemukan.' : 'Kode undangannya salah atau sudah diganti. Minta kode terbaru ke host-nya.'));
+      }
+      if (asHost && !passwordOk(home, data.password)) {
+        failures.add(ip);
+        return ack(fail('wrong_password', 'Kode ruangannya benar, tapi kata sandi host-nya salah.'));
+      }
     }
 
     const name = cleanText(data.name, LIMITS.name);
-    const code = ROOM;
+    const code = home.id;
     const token = typeof data.token === 'string' ? data.token.slice(0, 64) : '';
     if (!name) return ack(fail('invalid', 'Isi nama panggilan dulu ya.'));
 
@@ -413,7 +907,7 @@ io.on('connection', (socket) => {
 
     const ban = banFor(code, token, ip);
     if (ban) {
-      return ack(fail('banned', `Kamu dikeluarkan lewat voting. Coba lagi ${Math.ceil((ban.until - Date.now()) / 60_000)} menit lagi.`));
+      return ack(fail('banned', `Kamu sedang dikeluarkan dari ruangan. Coba lagi ${Math.ceil((ban.until - Date.now()) / 60_000)} menit lagi.`));
     }
 
     // Orang yang sama menyambung ulang (refresh / sinyal putus): gantikan sesi lamanya.
@@ -424,6 +918,12 @@ io.on('connection', (socket) => {
     }
     if (taken.includes(data.color)) {
       return ack({ ...fail('color_taken', 'Warna itu sudah dipakai. Pilih warna lain ya.'), taken });
+    }
+
+    if (creating || Date.now() - home.usedAt > 3600_000) {
+      const saved = saveHome({ ...home, ...(creating && newPassword(data.password)), usedAt: Date.now() });
+      if (creating && !saved) return ack(fail('save_failed', 'Ruangannya gagal disimpan di server. Coba lagi.'));
+      if (creating) creations.add(ip);
     }
 
     removePlayer(socket); // kalau socket ini masih tercatat dari sebelumnya
@@ -445,6 +945,9 @@ io.on('connection', (socket) => {
         code, players: new Map(), saved: openSaved(code), history: [], nextMessageId: Date.now(),
         cat: { combo: 0, at: 0, spot: 0, path: null, duration: 0, arrivesAt: 0, handle: null },
         music: null, game: null, invite: null, vote: null, spared: new Map(),
+        questSlots: { terang: null, gema: null }, // id pemain tiap peran
+        questOpen: new Set(), // yang sedang membuka petualangan
+        holds: new Map(), // nomor keping puzzle -> id pemegangnya
       };
       rooms.set(code, room);
       scheduleCat(room);
@@ -456,6 +959,10 @@ io.on('connection', (socket) => {
       id: socket.id,
       token: token || socket.id,
       ip,
+      host: data.mode !== 'guest', // boleh melihat kode undangan & mengganti kata sandi
+      who: whoIs(data.device, token || socket.id), // penanda perangkat, tetap sama setelah browser ditutup
+      mate: null, // 0 | 1 kalau termasuk pasangan di ruangan ini
+      touch: null, // gestur berdua yang sedang berjalan
       author: digest(token || socket.id).toString('hex').slice(0, 8), // penanda goresan, tanpa membocorkan token
       spawn,
       name,
@@ -474,23 +981,48 @@ io.on('connection', (socket) => {
     room.players.set(socket.id, player);
     socket.data.code = code;
     socket.join(code);
-    socket.leave('lobby');
     syncGame(room);
     ack({
       ok: true, id: socket.id, code, state: roomState(room),
       history: room.history.slice(-LIMITS.history).map((m) => publicMessage(room, m)), vote: voteInfo(room, player),
       notes: room.saved.notes, strokes: room.saved.strokes,
       cat: catInfo(room), music: musicInfo(room), game: room.game,
+      access: player.host ? { code: homes.get(code).code } : null, gifts: room.saved.gifts ?? [], us: couple.welcome(room, player),
     });
     socket.to(code).emit('state', roomState(room));
-    broadcastLobby();
+  };
+  socket.on('join_room', (data, ack) => {
+    if (typeof ack === 'function') safely('join_room', ack, () => join(data, ack));
+  });
+
+  onPlayer('renew_code', [0.5, 3], (_data, player, room) => {
+    if (!player.host) return fail('not_host', 'Hanya host yang bisa mengganti kode undangan.');
+    const home = homes.get(room.code);
+    const old = [...home.old, home.code].slice(-MAX_OLD_CODES);
+    if (!saveHome({ ...home, code: newCode(), old })) return fail('save_failed', 'Kode barunya gagal disimpan. Coba lagi.');
+    sendCode(room);
+  });
+
+  onPlayer('change_password', [0.2, 3], (data, player, room) => {
+    if (!player.host) return fail('not_host', 'Hanya host yang bisa mengganti kata sandi.');
+    if (!passwordValid(data.password)) return fail('invalid', `Kata sandinya minimal ${PASSWORD_MIN} karakter ya.`);
+    if (!saveHome({ ...homes.get(room.code), ...newPassword(data.password) })) return fail('save_failed', 'Kata sandinya gagal disimpan. Coba lagi.');
+    // Yang masuk dengan kata sandi lama bukan host lagi
+    for (const p of room.players.values()) {
+      if (p === player || !p.host) continue;
+      p.host = false;
+      io.to(p.id).emit('access', null);
+    }
   });
 
   onPlayer('move', [30, 40], (data, player, room) => {
     if (player.seat || !Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
+    if (!couple.mayMove(room, player)) return;
     Object.assign(player, clampToFloor(data.x, data.y));
     if (['up', 'down', 'left', 'right'].includes(data.dir)) player.dir = data.dir;
     socket.to(room.code).emit('move', { id: player.id, x: player.x, y: player.y, dir: player.dir });
+    const tail = couple.drag(room, player); // yang digandeng ikut
+    if (tail) socket.to(room.code).emit('move', { id: tail.id, x: tail.x, y: tail.y, dir: tail.dir });
   });
 
   onPlayer('sit', [4, 8], (data, player, room) => {
@@ -533,6 +1065,19 @@ io.on('connection', (socket) => {
     if (!people.delete(player.token)) people.set(player.token, player.name);
     if (!people.size) delete message.reactions[data.type];
     io.to(room.code).emit('reactions', { key: message.key, reactions: publicMessage(room, message).reactions });
+  });
+
+  onPlayer('kick', [1, 5], (data, player, room) => {
+    if (!player.host) return fail('not_host', 'Hanya host yang bisa langsung mengeluarkan orang.');
+    const target = room.players.get(data.id);
+    if (!target || target === player) return fail('invalid', 'Orangnya sudah tidak ada di ruangan.');
+    if (room.vote?.token === target.token) { // votingnya tidak diperlukan lagi
+      clearTimeout(room.vote.handle);
+      room.vote = null;
+      sendVote(room);
+    }
+    banish(room, target, player.name);
+    io.to(room.code).emit('removed', { name: target.name, by: player.name });
   });
 
   onPlayer('start_vote', [0.5, 3], (data, player, room) => {
@@ -683,6 +1228,302 @@ io.on('connection', (socket) => {
     startTrack(room, track, player.name);
   });
 
+  /* Puzzle: hanya untuk yang duduk di meja tengah */
+  function onTable(event, limit, handler) {
+    onPlayer(event, limit, (data, player, room) => (
+      atTable(room).includes(player) ? handler(data, player, room) : fail('not_seated', 'Duduk dulu di meja tengah.')));
+  }
+
+  onTable('puzzle_open', [2, 6], (_data, player, room) => ({ ok: true, puzzle: puzzleInfo(room), photos: photosFor(room, player) }));
+
+  onTable('photo_ticket', [0.2, 5], (_data, player, room) => {
+    if ((room.saved.photos ?? []).length >= PUZZLE.maxPhotos) return fail('full', photosFull);
+    for (const [id, t] of tickets) if (t.until < Date.now() || t.player === player.id) tickets.delete(id);
+    const ticket = randomBytes(16).toString('hex');
+    tickets.set(ticket, { room: room.code, player: player.id, until: Date.now() + 60_000 });
+    return { ok: true, ticket };
+  });
+
+  onTable('photo_remove', [1, 5], (data, player, room) => {
+    const photos = room.saved.photos ?? [];
+    const photo = photos.find((p) => p.id === data.id);
+    if (!photo) return fail('invalid', 'Gambar itu sudah tidak ada.');
+    if (!mayRemove(player, photo)) return fail('not_yours', 'Hanya host atau pengunggahnya yang bisa menghapus.');
+    if (room.saved.puzzle?.picture === photo.id) return fail('in_use', 'Gambar ini masih ada di meja. Mulai puzzle lain dulu.');
+    room.saved.photos = photos.filter((p) => p !== photo);
+    save(room);
+    deletePhoto(photo.id);
+    sendPhotos(room);
+  });
+
+  onTable('puzzle_new', [0.5, 3], (data, player, room) => {
+    const known = Number.isInteger(data.picture) ? PUZZLE.pictures[data.picture] : room.saved.photos?.some((p) => p.id === data.picture);
+    if (!known || !has(PUZZLE.sizes, String(data.size))) {
+      return fail('invalid', 'Puzzle itu tidak ada.');
+    }
+    room.holds.clear();
+    room.saved.puzzle = newPuzzle(data.picture, Number(data.size));
+    save(room);
+    toTable(room, 'puzzle', puzzleInfo(room), { id: player.id, name: player.name });
+  });
+
+  onTable('puzzle_grab', [8, 20], (data, player, room) => {
+    const pieces = room.saved.puzzle?.pieces;
+    const piece = Number.isInteger(data.i) ? pieces?.[data.i] : null;
+    if (!piece || piece.placed) return fail('invalid', 'Keping itu tidak bisa diambil.');
+    if (room.holds.has(data.i) && room.holds.get(data.i) !== player.id) return fail('held', 'Keping itu sedang dipegang.');
+    for (const [i, id] of room.holds) { // satu orang satu keping
+      if (id !== player.id || i === data.i) continue;
+      room.holds.delete(i);
+      toTable(room, 'puzzle_piece', pieceInfo(room, i));
+    }
+    room.holds.set(data.i, player.id);
+    piece.z = Math.max(...pieces.map((p) => p.z)) + 1;
+    toTable(room, 'puzzle_piece', pieceInfo(room, data.i));
+  });
+
+  onTable('puzzle_move', [30, 60], (data, player, room) => {
+    if (!movePiece(room, player, data)) return fail('not_held', 'Keping itu tidak sedang kamu pegang.');
+    toPartner(room, player, 'puzzle_piece', pieceInfo(room, data.i));
+  });
+
+  onTable('puzzle_drop', [10, 30], (data, player, room) => {
+    if (!movePiece(room, player, data)) return fail('not_held', 'Keping itu tidak sedang kamu pegang.');
+    const { pieces, size } = room.saved.puzzle;
+    const [cols, rows] = PUZZLE.sizes[size];
+    const [w, h] = [PUZZLE.pw / cols, PUZZLE.ph / rows];
+    const home = { x: PUZZLE.x + ((data.i % cols) + 0.5) * w, y: PUZZLE.y + (Math.floor(data.i / cols) + 0.5) * h };
+    const piece = pieces[data.i];
+    if (Math.hypot(piece.x - home.x, piece.y - home.y) < Math.min(w, h) * 0.3) Object.assign(piece, home, { placed: true });
+    room.holds.delete(data.i);
+    save(room);
+    toTable(room, 'puzzle_piece', pieceInfo(room, data.i));
+  });
+
+  /* Rakit balok: juga hanya untuk yang duduk di meja tengah */
+
+  onTable('bricks_open', [2, 6], (_data, _player, room) => ({ ok: true, build: bricksInfo(room) ?? null }));
+
+  onTable('bricks_new', [0.5, 3], (data, player, room) => {
+    const model = data.model ?? null; // null = rakit bebas
+    if (model !== null && !has(MODELS, model)) return fail('invalid', 'Model itu tidak ada.');
+    room.saved.bricks = { model, placed: [], next: 1 };
+    save(room);
+    toTable(room, 'bricks', bricksInfo(room), { id: player.id, name: player.name });
+  });
+
+  onTable('bricks_add', [6, 15], (data, _player, room) => {
+    const { bricks } = room.saved;
+    if (!bricks) return fail('invalid', 'Belum ada rakitan.');
+    let brick;
+    if (bricks.model) {
+      const model = MODELS[bricks.model];
+      const target = Number.isInteger(data.n) ? model.bricks[data.n] : null;
+      if (!target || target.z !== currentLayer(model, (n) => bricks.placed.includes(n))) return fail('invalid', 'Balok itu belum gilirannya.');
+      if (bricks.placed.includes(data.n)) return fail('taken', 'Balok itu sudah terpasang.');
+      bricks.placed.push(data.n);
+      brick = { ...target, n: data.n };
+    } else {
+      const clean = cleanBrick(data);
+      if (!clean) return fail('invalid', 'Balok itu tidak bisa dipasang.');
+      if (bricks.placed.length >= BRICKS.max) return fail('full', `Rakitannya sudah ${BRICKS.max} balok. Lepas beberapa dulu.`);
+      const z = landing(bricks.placed, clean);
+      if (z >= BRICKS.layers) return fail('too_high', 'Sudah terlalu tinggi.');
+      brick = { ...clean, z, n: bricks.next++ };
+      bricks.placed.push(brick);
+    }
+    save(room);
+    toTable(room, 'bricks_add', brick);
+  });
+
+  onTable('bricks_remove', [6, 15], (data, _player, room) => {
+    const { bricks } = room.saved;
+    const brick = bricks && !bricks.model && bricks.placed.find((b) => b.n === data.n);
+    if (!brick) return fail('invalid', 'Balok itu sudah tidak ada.');
+    // landing() > lapisannya + 1 berarti ada balok lain di atasnya
+    if (landing(bricks.placed, brick) > brick.z + 1) return fail('covered', 'Lepas dulu balok di atasnya.');
+    bricks.placed = bricks.placed.filter((b) => b !== brick);
+    save(room);
+    toTable(room, 'bricks_remove', brick.n);
+  });
+
+  onTable('bricks_hover', [15, 30], (data, player, room) => {
+    const brick = cleanBrick(data);
+    const z = Number.isInteger(data.z) && data.z >= 0 && data.z < BRICKS.layers;
+    toPartner(room, player, 'bricks_hover', brick && z ? { ...brick, z: data.z } : null);
+  });
+
+  /* Petualangan: siapa pun bisa membuka, tapi hanya dua yang memegang peran */
+
+  onPlayer('quest_open', [2, 6], (_data, player, room) => {
+    if (player.channel === 'meeting') return fail('in_meeting', 'Kembali dulu ke ruang Utama.');
+    room.saved.quest ??= newQuest();
+    const { quest } = room.saved;
+    quest.chapter ??= 0; // tersimpan sebelum ada bab lain
+    if (quest.chapter === 3 && quest.done && quest.stage < LAST) { // tamat sebelum babak Burung Kukuk ada: lanjutkan
+      quest.done = false;
+      setBox(quest, 3);
+    }
+    room.questOpen.add(player.id);
+    return { ok: true, quest: questView(room, player.id) };
+  });
+
+  onPlayer('music_box', [0.25, 1], (_data, player, room) => {
+    if (!room.saved.gifts?.includes('music')) return fail('invalid', 'Kotak musiknya belum ada.');
+    io.to(room.code).emit('music_box', player.name);
+  });
+
+  onPlayer('quest_close', [2, 10], (_data, player, room) => closeQuest(room, player.id));
+
+  onPlayer('quest_role', [2, 6], (data, player, room) => {
+    if (!room.questOpen.has(player.id) || !has(ROLES, data.role)) return fail('invalid', 'Peran itu tidak ada.');
+    const { questSlots } = room;
+    if (questSlots[data.role] && questSlots[data.role] !== player.id) return fail('taken', 'Peran itu sudah diambil.');
+    const before = roleOf(room, player.id);
+    if (before === data.role) return;
+    if (before) questSlots[before] = null;
+    questSlots[data.role] = player.id;
+    if (questPlaying(room)) room.saved.quest.stepAt = Date.now(); // waktu menunggu teman tidak dihitung
+    callQuest(room, questPlaying(room) ? null : player.name);
+    sendQuest(room);
+  });
+
+  onPlayer('quest_chapter', [2, 6], (data, player, room) => {
+    if (!room.questOpen.has(player.id) || !Number.isInteger(data.chapter) || !CHAPTERS[data.chapter]) return fail('invalid', 'Bab itu tidak ada.');
+    const { quest } = room.saved;
+    if (quest.chapter === data.chapter) return; // keburu dipilih temannya
+    const taken = Object.values(room.questSlots).some(Boolean);
+    if (taken && !roleOf(room, player.id)) return fail('not_yours', 'Yang sudah mengambil peran yang memilih babnya.');
+    if (questPlaying(room) && !quest.done) return fail('playing', 'Tekan Pilih bab dulu.');
+    switchChapter(room, data.chapter);
+    save(room);
+    sendQuest(room);
+  });
+
+  /** Handler untuk yang memegang peran, selama keduanya ada. */
+  function onQuest(event, limit, handler) {
+    onPlayer(event, limit, (data, player, room) => {
+      const role = roleOf(room, player.id);
+      if (!role || !questPlaying(room)) return fail('not_playing', 'Tunggu temanmu dulu.');
+      return handler(data, role, room, room.saved.quest);
+    });
+  }
+
+  onQuest('quest_move', [30, 60], (data, role, room, quest) => {
+    const me = quest.pos[role];
+    const point = { x: data.x, y: data.y };
+    const zone = Number.isFinite(point.x) && Number.isFinite(point.y) ? stepZone(questState(quest), role, me.zone, point) : null;
+    if (!zone) return { ...fail('blocked', 'Belum ada jalan ke sana.'), pos: me };
+    const before = JSON.stringify([questLight(quest), quest.ready, onPlate(me), me.zone, spotOf(quest)]);
+    const mateRole = role === 'terang' ? 'gema' : 'terang';
+    const other = room.questSlots[mateRole];
+    const story = STORIES[quest.chapter];
+    if (story) {
+      const mate = quest.pos[mateRole];
+      const pulled = quest.chapter === 4 ? yarnTug(quest, role, point) : null;
+      if (pulled === false) return { ...fail('blocked', 'Benangnya mentok.'), pos: me };
+      const [from, mateFrom] = [{ x: me.x, y: me.y }, pulled && { x: mate.x, y: mate.y }];
+      Object.assign(me, point, { zone });
+      io.to(other).emit('quest_move', me);
+      if (pulled) {
+        Object.assign(mate, pulled);
+        io.to(other).emit('quest_tug', mate);
+        io.to(room.questSlots[role]).emit('quest_move', mate);
+      }
+      if (story.moved(quest, questFx(room), role, from, mateFrom)) advanceQuest(room);
+      return;
+    }
+    Object.assign(me, point, { zone });
+    io.to(other).emit('quest_move', me);
+    if (JSON.stringify([questLight(quest), quest.ready, onPlate(me), zone, spotOf(quest)]) !== before || (quest.ready[role] && !inReach(me, QUEST.winches[role]))) advanceQuest(room);
+  });
+
+  onQuest('quest_glyph', [4, 10], (data, role, room, quest) => {
+    if (role !== 'terang' || quest.chapter || !GLYPHS.includes(data.glyph)) return fail('invalid', 'Simbol itu tidak ada.');
+    quest.glyph = data.glyph;
+    advanceQuest(room);
+  });
+
+  onQuest('quest_act', [3, 8], (data, role, room, quest) => {
+    const me = quest.pos[role];
+    const { chapter, stage } = quest;
+    const story = STORIES[chapter];
+    if (story) {
+      if (stage >= story.last) return;
+      const { what, dir } = data;
+      if (typeof what !== 'string') return fail('invalid', 'Tidak terjadi apa-apa.');
+      const action = { what, i: Number.isInteger(data.i) ? data.i : -1, dir: typeof dir === 'string' ? dir : null };
+      const result = story.act(quest, role, action, questFx(room), Date.now());
+      if (typeof result === 'string') return fail('box', result);
+      if (result) {
+        story.moved(quest, questFx(room), role);
+        advanceQuest(room);
+      }
+      return;
+    }
+    if (chapter) {
+      const { i } = data;
+      const turner = role === turnerOf(stage);
+      if (stage >= STAGES || !Number.isInteger(i)) return fail('invalid', 'Tidak terjadi apa-apa.');
+      if (data.what === 'crank' && chapter === 1 && turner && QUEST.wheels[i]) {
+        if (!inReach(me, postsOf(role)[i])) return fail('too_far', 'Dekati engkolnya dulu.');
+        for (const j of quest.link ? [i, i + quest.link] : [i]) {
+          if (!QUEST.wheels[j]) continue;
+          quest.wheels[j] = (quest.wheels[j] + 1) % GLYPHS.length;
+          quest.turns[j] += 1;
+        }
+      } else if (data.what === 'mirror' && isMirrors(quest) && turner && MIRRORS[i]) {
+        quest.mirrors[i] = 1 - quest.mirrors[i];
+      } else if (data.what === 'dial' && chapter === 2 && stage === 1 && role === 'terang' && QUEST.dials[i]) {
+        if (!inReach(me, QUEST.dials[i])) return fail('too_far', 'Dekati engkolnya dulu.');
+        quest.swing[i] = (quest.swing[i] + 1) % 3;
+      } else if (data.what === 'gong' && chapter === 2 && stage === 1 && role === 'gema') {
+        if (!inReach(me, QUEST.gong)) return fail('too_far', 'Dekati gongnya dulu.');
+        const good = quest.swing.every((v, k) => v === quest.shadow[k]);
+        for (const id of room.questOpen) io.to(id).emit('quest_bell', { i: 0, good });
+        if (!good) return;
+        quest.won = { stage, swing: quest.swing };
+        setStage(quest, stage + 1);
+      } else return fail('invalid', 'Tidak terjadi apa-apa.');
+      advanceQuest(room);
+      return;
+    }
+    if (data.what === 'bell') {
+      const bell = Number.isInteger(data.i) ? QUEST.bells[data.i] : null;
+      if (role !== 'gema' || !bell || quest.raised) return fail('invalid', 'Lonceng itu diam saja.');
+      if (me.zone !== 'island' || !inReach(me, bell)) return fail('too_far', 'Dekati loncengnya dulu.');
+      const good = data.i === quest.bell;
+      if (good) quest.raised = true;
+      for (const id of room.questOpen) io.to(id).emit('quest_bell', { i: data.i, good });
+      if (good) advanceQuest(room);
+    } else if (data.what === 'winch') {
+      if (quest.bridge) return;
+      if (!inReach(me, QUEST.winches[role])) return fail('too_far', 'Dekati tuasnya dulu.');
+      quest.ready[role] = !quest.ready[role];
+      advanceQuest(room);
+    } else return fail('invalid', 'Tidak terjadi apa-apa.');
+  });
+
+  onQuest('quest_hint', [1, 4], (_data, role, room, quest) => {
+    if (quest.done || quest.hints || Date.now() - quest.stepAt < HINT_MS) return fail('too_early', 'Belum perlu petunjuk. Coba ngobrol dulu.');
+    if (!quest.votes.includes(role)) quest.votes.push(role);
+    if (quest.votes.length === 2) quest.hints = 1;
+    save(room);
+    sendQuest(room);
+  });
+
+  onQuest('quest_new', [0.5, 3], (_data, _role, room) => {
+    room.saved.quest = newQuest(room.saved.quest.chapter);
+    freeRoles(room); // pilih peran lagi, siapa tahu mau bertukar
+    save(room);
+    sendQuest(room);
+  });
+
+  onQuest('quest_lobby', [1, 4], (_data, _role, room) => {
+    freeRoles(room);
+    sendQuest(room);
+  });
+
   onPlayer('game_invite', [1, 3], (_data, player, room) => {
     const [x, o] = atTable(room);
     if (player !== x && player !== o) return fail('not_seated', 'Duduk dulu di meja tengah.');
@@ -762,6 +1603,9 @@ io.on('connection', (socket) => {
     io.to(room.code).emit('strum', { id: player.id, chord: data.chord });
   });
 
+  saga.register(onPlayer);
+  couple.register(onPlayer);
+
   onPlayer('pet_cat', [5, 10], (_data, player, room) => {
     const near = (s) => Math.hypot(player.x - s.x, player.y - s.y);
     if (room.cat.arrivesAt > Date.now()) return fail('cat_walking', 'Kucingnya sedang jalan.');
@@ -777,6 +1621,7 @@ io.on('connection', (socket) => {
     const roll = cat.combo >= CAT_COMBO;
     if (roll) cat.combo = 0;
     io.to(room.code).emit('pet_cat', { id: player.id, spot, roll });
+    couple.petted(room, player);
   });
 
   socket.on('disconnect', () => removePlayer(socket));
@@ -784,7 +1629,6 @@ io.on('connection', (socket) => {
 
 server.listen(PORT, () => {
   console.log(`Introvert Room siap di http://localhost:${PORT}`);
-  if (!PASSWORD) console.warn('Tanpa kata sandi: siapa pun bisa masuk. Isi ROOM_PASSWORD di file .env.');
 });
 
 for (const signal of ['SIGTERM', 'SIGINT']) {

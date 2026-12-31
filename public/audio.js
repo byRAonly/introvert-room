@@ -487,6 +487,34 @@ export function playChord(name) {
 }
 
 /** Bunyi pelan untuk pesan baru saat tab tidak sedang dilihat. */
+/** Bunyi petualangan: 'good' langkah terbuka, 'bad' lonceng sumbang, 'light' jembatan menyala. */
+export function questSound(kind) {
+  if (!effectsOn) return;
+  if (kind === 'turn') bell([64], 0.1, 0.03);
+  else if (kind === 'bad') bell([61, 60], 0.12, 0.06);
+  else bell(kind === 'good' ? [67, 71, 74, 79] : [83, 88], 0.11, kind === 'good' ? 0.06 : 0.03);
+}
+
+const KEY_NOTES = [60, 62, 64, 65, 67, 69, 71];
+/** Bab kotak musik: 'key' tuts diinjak, 'step' dilewati, 'boing', 'horn', 'swap', 'song' lagunya utuh. */
+export function boxSound(kind, i = 0, high = false) {
+  if (!effectsOn) return;
+  if (kind === 'key') bell([KEY_NOTES[i] + (high ? 12 : 0)], 0.1, 0.08);
+  else if (kind === 'step') bell([KEY_NOTES[i] + (high ? 12 : 0)], 0.1, 0.022);
+  else if (kind === 'giggle') bell([76, 79, 76, 81].map((n) => n + (i % 3)), 0.07, 0.04);
+  else if (kind === 'purr') bell([48, 50], 0.12, 0.03);
+  else if (kind === 'boing') bell([55, 62, 69], 0.05, 0.04);
+  else if (kind === 'horn') bell([70, 74, 70, 74], 0.09, 0.05);
+  else if (kind === 'swap') bell([72, 76, 79, 84, 88], 0.07, 0.04);
+  else bell([60, 64, 67, 69, 67, 64, 62, 60, 72, 76, 79, 84], 0.24, 0.06);
+}
+
+/** Keping puzzle atau balok terpasang; `done` = semuanya selesai. */
+export function snap(done) {
+  if (!effectsOn) return;
+  bell(done ? [72, 76, 79, 84] : [76], done ? 0.13 : 0, 0.05);
+}
+
 export function ping() {
   bell([79, 84], 0.09, 0.05);
 }
