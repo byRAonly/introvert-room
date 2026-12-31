@@ -14,6 +14,8 @@
   <title>Introvert Room</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232a1d30'/%3E%3Cpath d='M11 6h10l5 11H6z' fill='%23ffc877'/%3E%3Cpath d='M16 17v8M11 26h10' stroke='%23fff3df' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="saga/saga.css">
+  <link rel="stylesheet" href="us.css">
 </head>
 <body>
   <div id="app">
@@ -29,6 +31,18 @@
             <p>Ruang malam hujan untuk nongkrong pelan-pelan, sampai 10 orang.</p>
           </div>
         </header>
+
+        <div id="modes" role="radiogroup" aria-label="Cara masuk"></div>
+        <p id="modeHint" class="hint"></p>
+
+        <div id="codeField">
+          <label for="code" id="codeLabel"></label>
+          <input id="code" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Mis. ABCD-2345">
+        </div>
+        <div id="passwordField">
+          <label for="password" id="passwordLabel"></label>
+          <input id="password" type="password" maxlength="64">
+        </div>
 
         <label for="name">Nama panggilan</label>
         <input id="name" maxlength="16" autocomplete="nickname" placeholder="Mis. Rara" required>
@@ -48,11 +62,6 @@
           <div id="colors"></div>
         </fieldset>
 
-        <div id="passwordField" hidden>
-          <label for="password">Kata sandi</label>
-          <input id="password" type="password" maxlength="64" autocomplete="current-password" placeholder="Tanya temanmu">
-        </div>
-
         <p id="joinError" class="error" role="alert" hidden></p>
         <button id="joinBtn" class="primary">Masuk ruangan</button>
       </form>
@@ -66,6 +75,7 @@
           <button id="roomBtn" class="pill"><span id="roomIcon"></span><span id="roomName"></span><b id="meetingCount"></b></button>
         </div>
         <div class="top-info">
+          <button id="usBtn" class="pill" title="Kita berdua" aria-label="Kita berdua"><i data-icon="pair"></i><span>Kita</span><b id="usBadge"></b></button>
           <button id="hairBtn" class="pill" title="Ganti gaya rambut" aria-label="Ganti gaya rambut"><i data-icon="scissors"></i><span>Gaya</span></button>
           <button id="voiceJoin" class="pill" title="Gabung voice chat" aria-label="Gabung voice chat"><i data-icon="mic"></i><span>Voice</span></button>
           <div id="voiceBar" role="group" aria-label="Voice chat" hidden>
@@ -132,12 +142,28 @@
             <button id="inviteNo" class="pill">Nanti saja</button>
           </div>
         </div>
+        <div id="ask" role="alert" hidden>
+          <p id="askText"></p>
+          <div class="answers">
+            <button id="askYes" class="act">Mau</button>
+            <button id="askNo" class="pill">Nanti saja</button>
+          </div>
+        </div>
         <div class="held" id="held" hidden>
           <button id="dropBtn" class="pill" hidden></button>
           <button id="sipBtn" class="act" hidden>Seruput kopi</button>
           <div id="chords" role="group" aria-label="Petik gitar" hidden></div>
+          <button id="questBtn" class="act" hidden>Ikut ke balik jam</button>
           <button id="gameBtn" class="pill" hidden>Tic-tac-toe</button>
+          <button id="puzzleBtn" class="pill" hidden>Puzzle</button>
+          <button id="bricksBtn" class="pill" hidden>Rakit balok</button>
+          <button id="touchEnd" class="pill" hidden></button>
+          <button id="leanBtn" class="pill" hidden>Bersandar</button>
+          <button id="filmBtn" class="pill" hidden>Nonton bareng</button>
+          <button id="roofBtn" class="act" hidden>Ikut ke atap</button>
+          <p id="padHint" hidden></p>
         </div>
+        <div id="touchMenu" class="menu" role="group" aria-label="Lakukan berdua" hidden></div>
         <div id="emotes" class="menu" role="group" aria-label="Pilih emote" hidden></div>
         <div id="replyBar" hidden>
           <i data-icon="reply"></i>
@@ -209,7 +235,36 @@
       <button class="icon plain" data-close data-icon="close" aria-label="Tutup daftar orang"></button>
     </header>
     <ul id="peopleList"></ul>
-    <p class="hint">Seseorang dikeluarkan selama 15 menit kalau lebih dari separuh orang lainnya setuju. Butuh minimal 3 orang di ruangan.</p>
+    <p class="hint">Host bisa langsung mengeluarkan orang. Tamu bisa lewat voting: minimal 3 orang di ruangan, dan lebih dari separuh orang lainnya setuju. Yang dikeluarkan tidak bisa masuk selama 15 menit.</p>
+    <button id="accessBtn" class="primary" hidden>Undang teman</button>
+  </dialog>
+
+  <dialog id="accessDialog" aria-labelledby="accessTitle">
+    <header>
+      <h2 id="accessTitle">Undang teman</h2>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup undangan"></button>
+    </header>
+    <p class="hint">Temanmu cukup memakai kode atau tautan ini, tanpa kata sandimu. Kamu juga butuh kode ini, bersama kata sandimu, untuk masuk lagi sebagai host dari perangkat lain.</p>
+    <label for="inviteCode">Kode undangan</label>
+    <div class="copy-row">
+      <input id="inviteCode" readonly>
+      <button id="copyCode" class="soft">Salin</button>
+    </div>
+    <label for="inviteLink">Tautan undangan</label>
+    <div class="copy-row">
+      <input id="inviteLink" readonly>
+      <button id="copyLink" class="soft">Salin</button>
+    </div>
+    <p id="localHint" class="hint" hidden>Alamat ini hanya bisa dibuka di komputer ini. Untuk mengundang dari perangkat lain, pasang ruangan di server dulu.</p>
+    <button id="renewCode" class="soft">Ganti kode undangan</button>
+    <p class="hint">Kode lama langsung tidak berlaku. Yang sudah di dalam tetap di dalam, tapi butuh kode baru kalau keluar atau koneksinya terputus.</p>
+    <form id="passwordForm" novalidate>
+      <label for="newPassword">Ganti kata sandi host</label>
+      <div class="copy-row">
+        <input id="newPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="Minimal 8 karakter">
+        <button class="soft">Simpan</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="vinylDialog" aria-labelledby="vinylTitle">
@@ -222,6 +277,292 @@
     <p class="hint">Setelah beberapa menit, lanjut sendiri ke lagu berikutnya.</p>
     <div id="trackList" role="group" aria-label="Pilih lagu"></div>
     <button id="musicStop" class="soft">Matikan musik</button>
+  </dialog>
+
+  <dialog id="puzzleDialog" aria-labelledby="puzzleTitle">
+    <header>
+      <h2 id="puzzleTitle">Puzzle</h2>
+      <button id="puzzleVoice" class="pill"></button>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup puzzle"></button>
+    </header>
+    <div id="puzzlePicker">
+      <p class="hint">Disusun bersama orang di kursi seberang. Kalau belum selesai, bisa dilanjutkan lain kali.</p>
+      <div id="puzzlePictures" role="group" aria-label="Pilih gambar"></div>
+      <div id="puzzleSizes" role="group" aria-label="Jumlah keping"></div>
+      <div class="puzzle-tools">
+        <button id="puzzleBack" class="soft">Kembali</button>
+        <button id="puzzleStart" class="primary">Mulai</button>
+      </div>
+    </div>
+    <div id="photoCrop" hidden>
+      <p class="hint">Geser gambarnya untuk memilih bagian yang dijadikan puzzle.</p>
+      <canvas id="cropCanvas" aria-label="Potongan gambar. Seret untuk menggeser."></canvas>
+      <label for="cropZoom">Perbesar</label>
+      <input id="cropZoom" type="range" min="1" max="4" step="0.01" value="1">
+      <p class="hint">Gambarnya disimpan di server dan bisa dilihat semua orang di ruangan ini.</p>
+      <div class="puzzle-tools">
+        <button id="cropCancel" class="soft">Batal</button>
+        <button id="cropSave" class="primary">Tambahkan</button>
+      </div>
+    </div>
+    <input id="puzzleFile" type="file" accept="image/*" hidden>
+    <div id="puzzleTable" hidden>
+      <canvas id="puzzle" aria-label="Meja puzzle. Seret keping ke tempatnya di dalam bingkai."></canvas>
+    </div>
+    <p id="puzzleStatus" role="status"></p>
+    <div id="puzzleTools" class="puzzle-tools" hidden>
+      <button id="puzzlePeek" class="soft" aria-pressed="false">Intip gambar</button>
+      <button id="puzzleNew" class="soft">Ganti puzzle</button>
+    </div>
+  </dialog>
+
+  <dialog id="sagaDialog" aria-label="Rumah Pukul 11.11">
+    <header>
+      <h2 data-s="title">Rumah Pukul 11.11</h2>
+      <button id="sagaVoice" class="pill"></button>
+      <button class="icon plain" data-s="open" data-icon="more" aria-label="Menu, peta, dan jurnal"></button>
+      <button class="icon plain" data-close data-icon="close" aria-label="Keluar dari rumah"></button>
+    </header>
+    <div data-s="lobby">
+      <p>Jam dinding berdetak sekali, lalu kalian berdiri di rumah tempat waktu berhenti. Nala dan Bayu pernah tinggal di sini, dan rumah ini memperlihatkan hal yang berbeda ke tiap orang.</p>
+      <p class="hint">Untuk dua orang. Progres tersimpan sendiri, jadi boleh berhenti kapan saja. Siapkan kertas untuk mencatat.</p>
+      <div class="s-roles" data-s="roles" role="group" aria-label="Pilih peran"></div>
+      <div class="s-episodes" data-s="episodes" role="group" aria-label="Pilih episode"></div>
+      <button class="primary" data-s="start" disabled>Mulai</button>
+      <p data-s="status" role="status"></p>
+    </div>
+    <div class="s-stage" data-s="stage" hidden>
+      <div class="s-card" data-s="card"><b data-s="room"></b><p data-s="goal"></p><small data-s="mate"></small><ul data-s="hints"></ul><button class="soft" data-s="hint" hidden></button></div>
+      <div class="s-note" data-s="note" role="status" hidden></div>
+      <div class="s-banner" data-s="banner" role="status"></div>
+      <div class="s-sub" data-s="sub" role="status" hidden></div>
+      <button class="s-prompt" data-s="prompt" hidden><kbd data-s="promptKey"></kbd><span data-s="promptText"></span></button>
+      <div class="s-foot"><span data-s="help"></span><span data-s="bag"></span></div>
+      <div class="s-stick" data-s="stick" hidden><i></i></div>
+      <button class="s-use" data-s="use" hidden>Pakai</button>
+      <button class="s-ping" data-s="ping" hidden>Tunjuk</button>
+      <button class="s-back" data-s="back" hidden>Mundur</button>
+      <div class="s-panel s-paper" data-s="paper" hidden></div>
+      <div class="s-panel" data-s="menu" hidden>
+        <h3 data-s="mapTitle"></h3>
+        <canvas data-s="map" width="900" height="460" aria-label="Peta ruangan"></canvas>
+        <p class="hint">Garis emas: masih ada teka-teki. Titik hijau: pintu terbuka. Titik putih: kamu.</p>
+        <p data-s="bagList"></p>
+        <div class="s-row">
+          <button class="primary" data-s="resume">Lanjut main</button>
+          <button class="soft" data-s="quality"></button>
+          <button class="soft" data-s="leave">Daftar episode</button>
+          <button class="soft" data-s="again">Ulang episode ini</button>
+        </div>
+        <h3 data-s="journalTitle" style="margin-top: 1em"></h3>
+        <div data-s="journal"></div>
+      </div>
+      <div class="s-panel" data-s="end" hidden>
+        <h3 data-s="endTitle"></h3>
+        <p data-s="endText"></p>
+        <div class="s-row">
+          <button class="primary" data-s="next">Lanjut ke episode berikutnya</button>
+          <button class="soft" data-s="endStay">Lihat-lihat dulu</button>
+          <button class="soft" data-s="endList">Daftar episode</button>
+        </div>
+      </div>
+      <div class="s-panel" data-s="gone" hidden>
+        <h3 data-s="goneTitle">Menunggu temanmu kembali</h3>
+        <p data-s="goneText">Progres kalian tersimpan. Kalau temanmu membuka jamnya lagi dan mengambil perannya, permainan langsung lanjut.</p>
+        <div class="s-row"><button class="soft" data-s="goneList">Daftar episode</button></div>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="questDialog" aria-labelledby="questTitle">
+    <header>
+      <h2 id="questTitle">Di Balik Jam Dinding</h2>
+      <button id="questVoice" class="pill"></button>
+      <button class="icon plain" data-close data-icon="close" aria-label="Keluar dari balik jam"></button>
+    </header>
+    <div id="questLobby">
+      <p>Jam di ruangan ini berhenti pukul 11.11. Kalian mengecil dan masuk ke dalamnya untuk menghidupkannya lagi.</p>
+      <p class="hint">Untuk dua orang. Yang kalian lihat berbeda, jadi ceritakan apa yang ada di layarmu. Tidak ada batas waktu, dan tidak ada yang bisa kalah.</p>
+      <div id="questChapters" role="group" aria-label="Pilih bab"></div>
+      <div id="questRoles"></div>
+      <button id="questSaga"><b>Rumah Pukul 11.11 (3D)</b><small>Cerita berseri lima episode, berjam-jam, untuk dua orang</small></button>
+    </div>
+    <div id="questPlay" hidden>
+      <canvas id="quest" aria-label="Di dalam jam. Klik lantai untuk berjalan, klik benda untuk memakainya."></canvas>
+      <div id="questMoves" role="group" aria-label="Tindakan" hidden></div>
+      <div id="questGlyphs" role="group" aria-label="Simbol lentera"></div>
+    </div>
+    <p id="questStatus" role="status"></p>
+    <div id="questTools" class="puzzle-tools" hidden>
+      <button id="questHint" class="soft" hidden></button>
+      <button id="questNext" class="primary" hidden></button>
+      <button id="questMenu" class="soft">Pilih bab</button>
+      <button id="questNew" class="soft">Ulang dari awal</button>
+    </div>
+  </dialog>
+
+  <dialog id="bricksDialog" aria-labelledby="bricksTitle">
+    <header>
+      <h2 id="bricksTitle">Rakit balok</h2>
+      <button id="bricksVoice" class="pill"></button>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup rakit balok"></button>
+    </header>
+    <div id="bricksPicker">
+      <p class="hint">Dirakit bersama orang di kursi seberang. Kalau belum selesai, bisa dilanjutkan lain kali.</p>
+      <div id="bricksModels" role="group" aria-label="Pilih yang mau dirakit"></div>
+      <div class="puzzle-tools">
+        <button id="bricksBack" class="soft">Kembali</button>
+        <button id="bricksStart" class="primary">Mulai</button>
+      </div>
+    </div>
+    <div id="bricksTable" hidden>
+      <canvas id="bricks" aria-label="Meja rakit. Pilih balok di bawah, lalu ketuk tempatnya."></canvas>
+      <div id="bricksParts" class="parts" role="group" aria-label="Pilih balok"></div>
+      <div id="bricksColors" role="group" aria-label="Pilih warna"></div>
+    </div>
+    <p id="bricksStatus" role="status"></p>
+    <div id="bricksTools" class="puzzle-tools" hidden>
+      <button id="bricksTurn" class="soft">Putar meja</button>
+      <button id="bricksRotate" class="soft">Putar balok</button>
+      <button id="bricksRemove" class="soft" aria-pressed="false">Lepas</button>
+      <button id="bricksNew" class="soft">Ganti</button>
+    </div>
+  </dialog>
+
+  <dialog id="usDialog" aria-labelledby="usTitle">
+    <header>
+      <button id="usBack" class="icon plain" data-icon="back" aria-label="Kembali" hidden></button>
+      <h2 id="usTitle">Kita berdua</h2>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup"></button>
+    </header>
+    <p id="usStatus" role="status" hidden></p>
+    <div id="usPages">
+      <section data-page="home">
+        <div id="usPair"></div>
+        <div id="usTouch" class="us-row" role="group" aria-label="Lakukan berdua" hidden></div>
+        <div id="usCards"></div>
+        <button id="usEnd" class="us-quiet" hidden>Akhiri pasangan</button>
+      </section>
+      <section data-page="question" hidden>
+        <p class="us-date" id="qDate"></p>
+        <p class="us-ask" id="qText"></p>
+        <form id="qForm">
+          <label for="qAnswer">Jawabanmu</label>
+          <textarea id="qAnswer" rows="3" maxlength="500" placeholder="Baru terbuka setelah kalian berdua menjawab"></textarea>
+          <button class="primary">Simpan jawaban</button>
+        </form>
+        <div id="qBoth" class="us-both"></div>
+        <h3 id="qPastTitle" hidden>Buku harian kalian</h3>
+        <ul id="qPast" class="us-list"></ul>
+        <button id="qMore" class="soft" hidden>Tampilkan yang lebih lama</button>
+      </section>
+      <section data-page="letters" hidden>
+        <ul id="letterList" class="us-list"></ul>
+        <form id="letterForm">
+          <h3>Tulis surat</h3>
+          <label for="letterTitle">Tulisan di amplop <small>(boleh kosong, terlihat sebelum dibuka)</small></label>
+          <input id="letterTitle" maxlength="40" placeholder="Untuk ulang tahunmu">
+          <label for="letterText">Isi surat</label>
+          <textarea id="letterText" rows="6" maxlength="1500"></textarea>
+          <label id="letterWhenLabel">Boleh dibuka mulai</label>
+          <div id="letterWhen" class="us-chips" role="group" aria-labelledby="letterWhenLabel"></div>
+          <input id="letterDate" type="datetime-local" aria-label="Tanggal dan jam surat boleh dibuka" hidden>
+          <button class="primary">Segel suratnya</button>
+        </form>
+      </section>
+      <section data-page="paper" hidden>
+        <article id="letterPaper"><h3 id="paperTitle"></h3><p id="paperText"></p><footer id="paperFoot"></footer></article>
+        <button id="paperDelete" class="soft">Hapus surat ini</button>
+      </section>
+      <section data-page="days" hidden>
+        <ul id="dayList" class="us-list"></ul>
+        <form id="dayForm">
+          <h3>Tambah hari spesial</h3>
+          <div id="dayNames" class="us-chips" role="group" aria-label="Contoh nama"></div>
+          <label for="dayName">Nama</label>
+          <input id="dayName" maxlength="30" placeholder="Hari jadian">
+          <label for="dayDate">Tanggal kejadiannya</label>
+          <input id="dayDate" type="date">
+          <label class="us-check"><input id="dayYear" type="checkbox" checked> Hitung tahunnya</label>
+          <button class="primary">Tambahkan</button>
+        </form>
+        <p class="hint">Di hari itu ruangannya berhias sendiri. Nama harinya terlihat oleh semua orang di ruangan, daftar dan hitung mundurnya hanya oleh kalian.</p>
+      </section>
+      <section data-page="parcels" hidden>
+        <ul id="parcelList" class="us-list"></ul>
+        <form id="parcelForm">
+          <h3 id="parcelTo"></h3>
+          <div id="parcelKinds" class="us-chips big" role="group" aria-label="Pilih titipan"></div>
+          <label for="parcelText">Pesan kecil <small>(boleh kosong)</small></label>
+          <input id="parcelText" maxlength="120" placeholder="Jangan lupa istirahat ya">
+          <button class="primary">Titipkan</button>
+        </form>
+      </section>
+      <section data-page="cat" hidden>
+        <canvas id="catView" width="520" height="300" aria-hidden="true"></canvas>
+        <p id="catLevel" class="us-ask"></p>
+        <div id="catBar"><i></i></div>
+        <p id="catInfo" class="hint"></p>
+        <button id="catFeed" class="primary">Beri makan</button>
+        <form id="catForm">
+          <label for="catName">Nama kucing</label>
+          <div class="copy-row"><input id="catName" maxlength="14" placeholder="Mochi"><button class="soft">Simpan</button></div>
+        </form>
+        <label>Aksesori</label>
+        <div id="catWears" class="us-chips" role="group" aria-label="Aksesori"></div>
+        <h3 id="catLoveTitle" hidden>Paling disayang</h3>
+        <ol id="catLove"></ol>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="roofDialog" aria-label="Langit di atap">
+    <canvas id="roof" aria-hidden="true"></canvas>
+    <div id="roofStars" role="group" aria-label="Bintang kenangan"></div>
+    <header>
+      <button id="roofPrev" class="icon" data-icon="back" aria-label="Rasi sebelumnya"></button>
+      <h2 id="roofTitle"></h2>
+      <button id="roofNext" class="icon flip" data-icon="back" aria-label="Rasi berikutnya"></button>
+      <button id="roofVoice" class="pill"></button>
+      <button class="icon" data-close data-icon="close" aria-label="Turun dari atap"></button>
+    </header>
+    <div id="roofCard">
+      <p id="roofText" role="status"></p>
+      <button id="roofDelete" class="us-quiet" hidden>Hapus</button>
+      <button id="roofWrite" class="primary">Tulis kenangan</button>
+      <form id="roofForm" hidden>
+        <textarea id="roofNew" rows="2" maxlength="160" aria-label="Kenangan baru" placeholder="Es krim yang jatuh di hari pertama kita jalan"></textarea>
+        <div class="us-row">
+          <input id="roofDate" type="date" aria-label="Kapan kejadiannya, boleh kosong">
+          <button type="button" id="roofCancel" class="soft">Batal</button>
+          <button class="primary">Jadikan bintang</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="filmDialog" aria-labelledby="filmTitle">
+    <header>
+      <h2 id="filmTitle">Bioskop sofa</h2>
+      <button id="filmVoice" class="pill"></button>
+      <button class="icon plain" data-close data-icon="close" aria-label="Keluar dari bioskop"></button>
+    </header>
+    <div id="filmScreen"><div id="filmFrame"></div><p id="filmEmpty"></p></div>
+    <button id="filmStart" class="primary" hidden>Mulai nonton</button>
+    <div id="filmBar" hidden>
+      <button id="filmBack" class="soft" aria-label="Mundur 10 detik">-10</button>
+      <button id="filmPlay" class="primary" data-icon="pause" aria-label="Jeda"></button>
+      <button id="filmSkip" class="soft" aria-label="Maju 10 detik">+10</button>
+      <input id="filmSeek" type="range" min="0" max="100" step="1" value="0" aria-label="Posisi video">
+      <span id="filmTime"></span>
+      <button id="filmFull" class="soft" data-icon="expand" aria-label="Layar penuh"></button>
+    </div>
+    <p id="filmStatus" role="status"></p>
+    <form id="filmForm">
+      <label for="filmUrl">Tautan YouTube</label>
+      <div class="copy-row"><input id="filmUrl" inputmode="url" placeholder="Tempel tautan videonya di sini"><button class="soft">Putar</button></div>
+    </form>
+    <div id="filmRecent" class="us-chips" role="group" aria-label="Terakhir ditonton"></div>
+    <p class="hint">Videonya diputar langsung dari YouTube di tiap perangkat, jadi YouTube bisa melihat alamat IP kalian. Pakai headset kalau sambil ngobrol di voice.</p>
   </dialog>
 
   <dialog id="paintDialog" aria-labelledby="paintTitle">

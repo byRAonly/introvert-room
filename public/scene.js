@@ -1,6 +1,11 @@
 // Semua gambar ruangan: murni Canvas 2D, tanpa aset eksternal.
 import { CAT_SPOTS, PAINT, W, H, ITEM_MS, SEATS, SIP_MS, VR_MS } from './world.js';
 import { ICONS } from './icons.js';
+import {
+  CALENDAR, DESK, drawBowl, drawCalendar, drawConfetti, drawDesk, drawHungry, drawPartyWall, drawWearBehind, drawWearFront, partyItems,
+} from './scene-us.js';
+import { BOWL, BOWL_AT } from './world.js';
+import { CAT_LEVELS } from './us-data.js';
 
 const TAU = Math.PI * 2;
 // Lantai digambar lebih panjang dari dunia supaya area di balik tombol bawah tidak kosong.
@@ -25,8 +30,18 @@ const SEAT_AREA = { chair: [45, 105, 30], sofa: [44, 88, 14], stool: [30, 44, 12
 const SEAT_LABEL = { chair: 'Duduk di meja', sofa: 'Duduk di sofa', stool: 'Duduk di konter', bean: 'Rebahan di bean bag' };
 
 /** Area yang bisa diklik (koordinat dunia); yang lebih atas didahulukan. */
+/** Hadiah petualangan yang sudah didapat ruangan ini: 'music' (kotak musik), 'ribbon' (pita kucing), dan 'clock' (lukisan menara). */
+const gifts = new Set();
+export const setGifts = (list) => {
+  gifts.clear();
+  for (const gift of list) gifts.add(gift);
+};
+const MUSIC_BOX = { x: 1238, y: 270 };
+
 export const HOTSPOTS = [
-  { type: 'cat', label: 'Elus kucing', x: 0, y: 0, w: 150, h: 95 }, // posisinya mengikuti kucing
+  { type: 'cat', label: 'Elus kucing', x: 0, y: 0, w: 150, h: 95 }, // posisinya mengikuti kucing; harus tetap yang pertama
+  { type: 'clock', label: 'Masuk ke balik jam', x: CLOCK.x - 34, y: CLOCK.y - 34, w: 68, h: 68 },
+  { type: 'musicbox', gift: 'music', label: 'Putar kotak musik', x: MUSIC_BOX.x - 22, y: MUSIC_BOX.y - 46, w: 44, h: 54 },
   { type: 'vinyl', label: 'Pilih lagu', x: VINYL.x - 72, y: VINYL.y - 86, w: 144, h: 92 },
   { type: 'easel', label: 'Papan gambar bersama', x: EASEL.x - 50, y: EASEL.y - 122, w: 100, h: 126 },
   { type: 'board', label: 'Papan catatan', x: BOARD.x - 8, y: BOARD.y - 8, w: BOARD.w + 16, h: BOARD.h + 16 },
@@ -37,14 +52,43 @@ export const HOTSPOTS = [
     const [half, up, down] = SEAT_AREA[s.kind];
     return { type: 'seat', seat, label: SEAT_LABEL[s.kind], x: s.x - half, y: s.y - up, w: half * 2, h: up + down };
   }),
-  { type: 'table', label: 'Duduk di meja', x: 625, y: 440, w: 150, h: 145 },
+  { type: 'table', label: 'Main di meja: puzzle & balok', x: 625, y: 440, w: 150, h: 145 },
+  { type: 'letters', label: 'Rak surat', x: DESK.x - 124, y: DESK.top - 32, w: 108, h: 84 },
+  { type: 'parcels', label: 'Titip sesuatu', x: DESK.x - 14, y: DESK.top - 36, w: 138, h: 88 },
+  { type: 'calendar', label: 'Hari spesial', x: CALENDAR.x - 6, y: CALENDAR.y - 8, w: CALENDAR.w + 12, h: CALENDAR.h + 14 },
+  { type: 'bowl', label: 'Beri makan kucing', x: BOWL_AT.x - 26, y: BOWL_AT.y - 22, w: 52, h: 36 },
+  { type: 'window', label: 'Lihat bintang dari atap', x: WINDOW.x, y: WINDOW.y, w: WINDOW.w, h: WINDOW.h },
 ];
 
 /** Benda yang diberi label saat tombol bantuan ditekan; tempat duduk sejenis cukup satu label. */
-export const GUIDE = HOTSPOTS.filter((h) => !h.seat || ['sofa1', 'stool1', 'bean2'].includes(h.seat));
+export const GUIDE = HOTSPOTS.filter((h) => !h.gift).filter((h) => !h.seat || ['sofa1', 'stool1', 'bean2'].includes(h.seat));
+
+/** Avatar di titik itu (badannya, bukan lantai di kakinya). */
+export const personAt = (list, x, y) => [...list].sort((a, b) => b.y - a.y).find((p) => {
+  const feet = p.y - (SEATS[p.seat] ? 14 : 0);
+  return Math.abs(x - p.x) < 21 && y < feet - 12 && y > feet - 84;
+}) ?? null;
 
 export const hotspotAt = (x, y) =>
-  HOTSPOTS.find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) ?? null;
+  HOTSPOTS.find((h) => (!h.gift || gifts.has(h.gift)) && x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) ?? null;
+
+/** Benda di sekitar pemain untuk stick controller, yang paling pas lebih dulu. */
+export function spotsNear({ x, y, dir }) {
+  const [fx, fy] = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[dir] ?? [0, 0];
+  const list = [];
+  for (const h of HOTSPOTS) {
+    if (h.gift && !gifts.has(h.gift)) continue;
+    const [cx, cy] = [h.x + h.w / 2 - x, h.y + h.h / 2 - y];
+    const side = Math.max(h.x - x, 0, x - h.x - h.w);
+    const tall = Math.max(h.y - y, 0, y - h.y - h.h);
+    const far = side * 2 + tall * 0.5;
+    if (far > 110) continue;
+    // Yang di belakang punggung belakangan. Jam dan kotak musik kecil di antara benda besar, jadi didahulukan
+    const behind = cx * fx + cy * fy < 0 ? 30 : 0;
+    list.push({ h, s: far + Math.abs(cx) * 0.15 + behind - (h.type === 'clock' ? 90 : h.gift ? 25 : 0) + (h.type === 'window' ? 70 : 0) });
+  }
+  return list.sort((a, b) => a.s - b.s).map(({ h }) => h);
+}
 
 /* ---------- Alat bantu ---------- */
 
@@ -222,6 +266,29 @@ function drawCounter(c) {
   for (let i = 0; i < 3; i++) box(c, 1194, 271 - i * 11, 26, 11, 3, i % 2 ? '#d7819b' : '#f0e4d0');
 }
 
+function drawMusicBox(c, t, playing) {
+  const { x, y } = MUSIC_BOX;
+  box(c, x - 16, y - 16, 32, 20, 4, '#7a3f4e');
+  box(c, x - 13, y - 13, 26, 14, 3, '#a9596a');
+  oval(c, x, y - 17, 15, 4, '#e9c07a');
+  // Burung kukuk kecil di atasnya, berputar saat lagunya main
+  const turn = playing ? Math.cos(t * 3) : 1;
+  oval(c, x, y - 26, 7 * Math.max(0.35, Math.abs(turn)), 7, '#5f9fd0');
+  oval(c, x, y - 35, 5, 5, '#5f9fd0');
+  oval(c, x + 5 * turn, y - 34, 2.6, 1.6, '#f0a13c');
+  if (!playing) return;
+  glow(c, x, y - 24, 46, '255,220,140', 0.4);
+  for (let i = 0; i < 3; i++) {
+    const p = (t * 0.5 + i / 3) % 1;
+    c.globalAlpha = 1 - p;
+    c.fillStyle = ['#f08a7c', '#f3d272', '#7cc7c4'][i];
+    c.font = `700 16px ${FONT}`;
+    c.textAlign = 'center';
+    c.fillText('\u266a', x + Math.sin(p * 6 + i * 2) * 16, y - 44 - p * 40);
+  }
+  c.globalAlpha = 1;
+}
+
 function drawSill(c) {
   const { x, y, w, h } = WINDOW;
   // Pot & buku di ambang jendela
@@ -370,8 +437,47 @@ function strokePath(c, color, width, draw) {
   c.stroke();
 }
 
+let bigBow = false; // pita kucing raksasa di petualangan
+function drawBow(c) {
+  for (const s of [-1, 1]) {
+    c.beginPath();
+    c.moveTo(0, 17);
+    c.quadraticCurveTo(s * 9, 8, s * 14, 12);
+    c.quadraticCurveTo(s * 16, 19, s * 13, 25);
+    c.quadraticCurveTo(s * 7, 25, 0, 17);
+    c.fillStyle = '#e8606a';
+    c.fill();
+  }
+  oval(c, 0, 17.5, 3.6, 3.4, '#b83f50');
+}
+let catWear = null; // aksesori kucing ruangan; hanya terisi selama drawCat
+/** Kucing ruangan untuk halaman kucing; (0,0) = lantai di bawahnya. */
+export function drawRoomCat(c, { level, wear }, t) {
+  const { size } = CAT_LEVELS[level];
+  oval(c, 0, 2, 50 * size, 9 * size, 'rgba(0,0,0,.28)');
+  c.save();
+  c.scale(size, size);
+  catWear = wear;
+  drawCatCurled(c, t, 1, 0);
+  catWear = null;
+  c.restore();
+}
+export const setCatName = (name) => {
+  HOTSPOTS[0].label = name ? `Elus ${name}` : 'Elus kucing';
+  HOTSPOTS.find((h) => h.type === 'bowl').label = name ? `Beri makan ${name}` : 'Beri makan kucing';
+};
+/** Kucing ruangan versi raksasa: 'curled', 'walking', atau 'sitting'. */
+export function drawBigCat(c, kind, t, happy, bow) {
+  bigBow = bow;
+  if (kind === 'curled') drawCatCurled(c, t, happy, 0);
+  else drawCatWalking(c, kind === 'walking' ? t : 0);
+  bigBow = false;
+}
+
 /** Kepala kucing di titik (0,0). happy: 0 = tidur, 1 = senang. */
 function drawCatHead(c, t, happy) {
+  const necklace = catWear === 'bell' || catWear === 'scarf'; // menggantikan pitanya
+  if ((gifts.has('ribbon') && !necklace) || bigBow) drawBow(c);
   const twitch = Math.sin(t * 13) * 2.5 * happy;
   for (const s of [-1, 1]) {
     for (const [k, fill] of [[1, FUR.main], [0.55, '#eab3a0']]) {
@@ -384,6 +490,7 @@ function drawCatHead(c, t, happy) {
       c.fill();
     }
   }
+  drawWearBehind(c, catWear);
   oval(c, 0, 0, 20, 16, FUR.face);
   for (const x of [-5, 0, 5]) strokePath(c, FUR.dark, 2.4, () => { c.moveTo(x, -14); c.lineTo(x * 0.8, -9); });
   oval(c, 0, 6, 9, 6, FUR.cream);
@@ -404,6 +511,7 @@ function drawCatHead(c, t, happy) {
     c.quadraticCurveTo(-2, 9, 0, 6);
     c.quadraticCurveTo(2, 9, 4, 6);
   });
+  drawWearFront(c, catWear);
 }
 
 function drawCatCurled(c, t, lift, press) {
@@ -491,8 +599,19 @@ function drawCatWalking(c, t) {
   c.restore();
 }
 
-/** `cat` = { x, y, moving, dir, edge, lift, press, rollAt } */
+/** `cat` = { x, y, moving, dir, edge, lift, press, rollAt, size, wear, hungry } */
 function drawCat(c, t, now, cat) {
+  // Tumbuh dari titik kakinya, jadi tetap menapak di lantai
+  c.save();
+  c.translate(cat.x, cat.y);
+  c.scale(cat.size, cat.size);
+  c.translate(-cat.x, -cat.y);
+  catWear = cat.wear;
+  drawCatPose(c, t, now, cat);
+  catWear = null;
+  c.restore();
+}
+function drawCatPose(c, t, now, cat) {
   const { x, y } = cat;
   const home = !cat.moving && x === HOME.x && y === HOME.y;
   if (!home) oval(c, x, y + 1, cat.moving ? 34 : 48, cat.moving ? 8 : 12, 'rgba(0,0,0,.28)');
@@ -502,6 +621,15 @@ function drawCat(c, t, now, cat) {
     const rise = 0.7 + 0.3 * cat.edge; // bangkit & merebah pelan
     c.scale(cat.dir < 0 ? 1 : -1, rise);
     drawCatWalking(c, t);
+    c.restore();
+    return;
+  }
+
+  if (x === BOWL.x && y === BOWL.y && now >= cat.awakeUntil) { // makan: kepalanya mengangguk ke mangkuk
+    c.save();
+    c.translate(x + 6, y);
+    c.rotate(-0.13 - Math.max(0, Math.sin(t * 5)) * 0.05);
+    drawCatWalking(c, 0);
     c.restore();
     return;
   }
@@ -573,8 +701,10 @@ function drawEasel(c, paint) {
 }
 
 /** Lengan avatar yang menjangkau kucing; digambar di atas kucing. */
-function drawPetArm(c, p, t) {
-  const { handX, handY, dir } = p.pet.spot;
+function drawPetArm(c, p, t, cat) {
+  const { dir } = p.pet.spot;
+  const handX = cat.x + (p.pet.spot.handX - cat.x) * cat.size;
+  const handY = cat.y + (p.pet.spot.handY - cat.y) * cat.size;
   const s = dir === 'left' ? -1 : dir === 'right' ? 1 : Math.sign(handX - p.x);
   const sx = p.x + s * 13;
   const sy = p.y - 36;
@@ -721,6 +851,25 @@ function drawLantern(c, t) {
 }
 
 /** Jam dinding: waktu lokal. */
+/** Hadiah tamat "Rumah Pukul 11.11": Nala dan Bayu di puncak menara, tergantung di bawah jam dinding. */
+function drawTowerPainting(c) {
+  const [x, y] = [CLOCK.x - 22, CLOCK.y + 35];
+  box(c, x + 2, y + 4, 44, 50, 3, 'rgba(0,0,0,.25)');
+  box(c, x, y, 44, 50, 3, '#c8963f');
+  box(c, x + 4, y + 4, 36, 42, 1, '#27325f');
+  oval(c, x + 32, y + 12, 4, 4, '#fdf0c4');
+  for (const [sx, sy] of [[9, 10], [14, 18], [36, 22], [8, 28], [24, 8]]) oval(c, x + sx, y + sy, 0.8, 0.8, '#fdf0c4');
+  box(c, x + 13, y + 24, 18, 22, 1, '#8f6a86');
+  box(c, x + 11, y + 22, 22, 4, 1, '#b58aa6');
+  oval(c, x + 22, y + 34, 6, 6, '#f7e3b0');
+  strokePath(c, '#3a2630', 1.2, () => { c.moveTo(x + 22, y + 34); c.lineTo(x + 20.4, y + 30.6); c.moveTo(x + 22, y + 34); c.lineTo(x + 25.8, y + 32); });
+  for (const [px, coat, hair] of [[18.5, '#e0913f', '#4a2b22'], [25.5, '#4f8fc0', '#2f2024']]) {
+    box(c, x + px - 2.2, y + 16.5, 4.4, 6, 1.6, coat);
+    oval(c, x + px, y + 14.6, 2.3, 2.3, '#f0c8a4');
+    oval(c, x + px, y + 13.6, 2.4, 1.5, hair);
+  }
+}
+
 function drawClock(c) {
   const { x, y, r } = CLOCK;
   oval(c, x + 2, y + 4, r + 4, r + 4, 'rgba(0,0,0,.25)');
@@ -771,6 +920,23 @@ function drawMiniGame(c, game) {
   c.restore();
 }
 
+/** Balok dan keping puzzle di atas meja: tanda bahwa di sini tempat bermain. */
+function drawToys(c) {
+  const { x, top } = TABLE;
+  const brick = (bx, by, w, color) => {
+    for (let i = 0; i < w; i++) {
+      box(c, bx + 2 + i * 7, by - 3, 5, 4, 1, shade(color, 0.15));
+    }
+    box(c, bx, by, w * 7 + 2, 8, 1.5, color);
+  };
+  brick(x - 26, top + 13, 3, '#4373c9');
+  brick(x - 22, top + 5, 2, '#f5c838');
+  brick(x - 1, top + 17, 2, '#d1493f');
+  box(c, x + 17, top + 8, 11, 9, 1.5, '#9160bd');
+  oval(c, x + 22.5, top + 7.5, 2.6, 2.4, '#9160bd');
+  oval(c, x + 28.5, top + 12.5, 2.6, 2.4, '#9160bd');
+}
+
 function drawTable(c, lamp, t, game) {
   const { x, y, top } = TABLE;
   oval(c, x, y + 4, 60, 15, 'rgba(0,0,0,.32)');
@@ -797,6 +963,7 @@ function drawTable(c, lamp, t, game) {
     c.stroke();
   }
   if (game) drawMiniGame(c, game);
+  else drawToys(c);
   // Lampu meja
   oval(c, x, top - 2, 15, 6, '#2d2430');
   c.fillStyle = '#3b303c';
@@ -1015,6 +1182,10 @@ export function drawAvatar(c, p, t) {
   const bob = Math.abs(Math.cos(p.walk)) * 3 * stride + Math.sin(t * 2 + p.color.charCodeAt(2)) * 0.8 * (1 - stride);
   const emote = p.emote?.type;
   const kind = SEATS[p.seat]?.kind;
+  // Gestur berdua; `reach` = arah ke pasangannya, diisi oleh createScene
+  const touch = p.reach && (p.touch.kind === 'hold' || !p.moving) ? p.touch.kind : null;
+  const cozy = touch && touch !== 'hold';
+  const toward = Math.sign(p.reach?.dx ?? 0) || 1;
   const busy = p.petting || p.itemMoving || ['wave', 'clap', 'shock', 'dance'].includes(emote) || back;
   const item = busy ? null : p.item;
   const front = side || 1; // tangan yang memegang
@@ -1048,6 +1219,9 @@ export function drawAvatar(c, p, t) {
     box(c, 2, -18 - Math.max(0, -swing) * 5, 10, 18, 4, '#39344a');
   }
   c.translate(0, -bob);
+  if (touch === 'lean') c.rotate(toward * (p.touch.lead ? 0.2 : 0.06));
+  else if (touch === 'hug') c.rotate(toward * (0.07 + Math.sin(t * 1.6) * 0.015));
+  else if (touch === 'dance') c.rotate(Math.sin(t * 1.9) * 0.05 * (p.touch.lead ? 1 : -1));
   if (dancing) {
     c.rotate(Math.sin(t * 7) * 0.12 * mood);
     c.translate(0, -Math.abs(Math.sin(t * 7)) * 5 * mood);
@@ -1112,7 +1286,11 @@ export function drawAvatar(c, p, t) {
   for (const s of [-1, 1]) {
     if (s === petSide) continue; // digambar oleh drawPetArm
     let hand = [s * 21, -20 + s * swing * 3];
-    if (emote === 'wave' && s === (side || 1)) hand = [s * 30 + Math.sin(t * 12) * 5, -66];
+    if (touch === 'hold' && s === toward) hand = [Math.max(-30, Math.min(30, p.reach.dx / 2)), Math.max(-34, Math.min(-12, -22 + p.reach.dy / 2))];
+    else if (touch === 'hug') hand = side ? [side * (s > 0 ? 24 : 21), s > 0 ? -37 : -28] : [s * 14, -34];
+    else if (touch === 'dance') hand = side ? [side * (s > 0 ? 22 : 17), s > 0 ? -43 : -30] : [s * 17, back ? -40 : -34];
+    else if (touch === 'lean' && s === toward) hand = [toward * 21, -22];
+    else if (emote === 'wave' && s === (side || 1)) hand = [s * 30 + Math.sin(t * 12) * 5, -66];
     else if (dancing) hand = [s * 27, -52 - Math.sin(t * 7) * s * 14];
     else if (emote === 'clap') hand = [side * 6 + s * (4 + Math.abs(Math.sin(t * 11)) * 11), -38];
     else if (emote === 'shock') hand = [s * 19, -49];
@@ -1162,7 +1340,7 @@ export function drawAvatar(c, p, t) {
   drawHead(c, p, hy, side, back, sway);
   if (!back) {
     const ex = side * 8;
-    const closed = sip > 0.6 || emote === 'sleepy' || (t + p.color.charCodeAt(3)) % 4.2 < 0.13;
+    const closed = cozy || sip > 0.6 || emote === 'sleepy' || (t + p.color.charCodeAt(3)) % 4.2 < 0.13;
     c.strokeStyle = c.fillStyle = '#33232a';
     c.lineWidth = 1.8;
     for (const s of [-1, 1]) {
@@ -1270,15 +1448,17 @@ function drawHint(c, h, k, min, max) {
   c.restore();
 }
 
-function drawLabels(c, p, look, now, k) {
+function drawLabels(c, p, look, now, k, away, tag) {
   c.save();
-  c.translate(look.x, look.y - look.label);
+  c.font = `700 14px ${FONT}`;
+  const w = c.measureText(p.name).width + 20;
+  // Sedang berdua: namanya bersebelahan, tidak bertumpuk
+  const beside = tag && (tag.x + tag.side * (w / 2 + 2) * k - look.x) * tag.k;
+  c.translate(look.x + (beside || 0), look.y - look.label);
   c.scale(k, k);
   c.textAlign = 'center';
   c.textBaseline = 'middle';
 
-  c.font = `700 14px ${FONT}`;
-  const w = c.measureText(p.name).width + 20;
   box(c, -w / 2, -23, w, 25, 10, 'rgba(24,18,32,.8)');
   c.fillStyle = '#fff4e4';
   c.fillText(p.name, 0, -10);
@@ -1287,6 +1467,11 @@ function drawLabels(c, p, look, now, k) {
     if (p.speaking) oval(c, x, -20, 13.5, 13.5, '#fff4e4');
     oval(c, x, -20, 11, 11, p.voice === 'muted' ? '#6b5a68' : p.speaking ? '#3f9a52' : '#4d7a57');
     drawIcon(c, p.voice === 'muted' ? 'micOff' : 'mic', x, -20, 15, '#fff4e4');
+  }
+  if (away) { // sedang di atap atau menonton
+    const x = -w / 2 + 6; // di sudut namanya sendiri, supaya tidak menutup nama orang di sebelah
+    oval(c, x, -28, 11, 11, '#5b4a86');
+    drawIcon(c, away, x, -28, 15, '#ffe3ae');
   }
   let y = -29;
 
@@ -1353,8 +1538,13 @@ export function createScene(canvas) {
   }));
   const hearts = [];
   let sky = { from: 'night', to: 'night', mix: 0, daylight: 0, rain: 1 };
+  let musicUntil = 0; // kotak musik hadiah sedang main
   let catRoute = null;
   const cat = { x: HOME.x, y: HOME.y, moving: false, dir: -1, edge: 1, lift: 0, awakeUntil: 0, rollAt: -1e6, press: 0 };
+  Object.assign(cat, { size: CAT_LEVELS[0].size, wear: null, hungry: false });
+  let film = 0; // 0-1: bioskop sofa menyala
+  let slow = 0; // 0-1: ada yang sedang berdansa
+  let slowAt = null;
   let tableLamp = 0.3;
   let guitarAlpha = 1;
   let dim = 1;
@@ -1369,7 +1559,9 @@ export function createScene(canvas) {
     view.dpr = Math.min(window.devicePixelRatio || 1, 2);
     const contain = Math.min(w / W, tallest / H);
     const cover = Math.max(w / W, tallest / H);
-    view.scale = Math.min(cover, Math.max(contain * 1.25, 0.8));
+    // Tablet dan monitor tegak: ruangannya diperbesar supaya tidak menyisakan pita kosong di bawah
+    const upright = w >= 700 && tallest > w ? (tallest / H) * 0.95 : 0;
+    view.scale = Math.min(cover, Math.max(contain * 1.25, 0.8, upright));
     // Mengisi width/height selalu mengosongkan kanvas, jadi lakukan hanya bila ukurannya berubah
     const cw = Math.round(w * view.dpr);
     const ch = Math.round(h * view.dpr);
@@ -1568,6 +1760,7 @@ export function createScene(canvas) {
     glow(lc, LANTERN.x, LANTERN.y - 20, 250, '255,180,105', 0.5);
     glow(lc, 700, 250, 430, day > 0.5 ? '200,215,225' : '110,130,210', 0.34);
     glow(lc, 700, TABLE.top - 14, 230 + tableLamp * 190, '255,196,120', 0.12 + tableLamp * 0.85);
+    if (slowAt && slow > 0.02) glow(lc, slowAt.x, slowAt.y - 30, 240, '255,190,130', slow * 0.75);
     lc.fillStyle = `rgba(150,150,150,${0.75 + day * 0.25})`;
     lc.fillRect(WINDOW.x, WINDOW.y, WINDOW.w, WINDOW.h);
 
@@ -1578,7 +1771,12 @@ export function createScene(canvas) {
     glow(c, FLOOR_LAMP.x, FLOOR_LAMP.y - 180, 125, '255,140,60', 0.1 + dim * 0.16);
     glow(c, TABLE.x, TABLE.top - 48, 50 + tableLamp * 90, '255,190,100', 0.06 + tableLamp * 0.44);
     glow(c, LANTERN.x, LANTERN.y - 17, 62, '255,170,80', 0.3 + Math.sin(performance.now() / 170) * 0.03);
-    for (const b of bulbs) glow(c, b.x, b.y + 4, 22, '255,190,100', 0.4);
+    for (const b of bulbs) glow(c, b.x, b.y + 4, 22, '255,190,100', 0.4 + slow * 0.25);
+    if (slowAt && slow > 0.02) glow(c, slowAt.x, slowAt.y - 34, 150, '255,170,120', slow * 0.3);
+    if (film > 0.02) { // pantulan layar di sekitar sofa
+      const flick = 0.75 + 0.25 * Math.sin(performance.now() / 210) * Math.sin(performance.now() / 77);
+      glow(c, 290, 500, 190, '130,170,255', film * 0.34 * flick);
+    }
     c.globalCompositeOperation = 'source-over';
   }
 
@@ -1674,8 +1872,26 @@ export function createScene(canvas) {
     look.y = p.y + (hop ? hop.y * (1 - e) : 0);
     look.lift = hop ? hop.lift + (liftOf(p.seat) - hop.lift) * e : liftOf(p.seat);
     look.rise = look.lift - liftOf(look.pose) + Math.sin(f * Math.PI) * 11;
+    snuggle(look, p, dt, now);
     look.label += ((LABEL_HEIGHT[SEATS[p.seat]?.kind] ?? 97) - look.label) * (1 - Math.exp(-12 * dt));
     return look;
+  }
+
+  /** Bersandar: saling merapat di sofa. Berdansa: berputar pelan mengelilingi titik tengah berdua. */
+  function snuggle(look, p, dt, now) {
+    const mate = p.touch && people.get(p.touch.with);
+    const kind = mate && !p.moving ? p.touch.kind : null;
+    const ease = 1 - Math.exp(-4 * dt);
+    look.near = (look.near ?? 0) + ((kind === 'lean' ? 1 : 0) - (look.near ?? 0)) * ease;
+    look.spin = (look.spin ?? 0) + ((kind === 'dance' && !mate.moving ? 1 : 0) - (look.spin ?? 0)) * ease;
+    if (kind === 'lean') look.side = Math.sign(mate.x - p.x);
+    look.x += (look.side ?? 0) * look.near * 23;
+    if (kind === 'dance' && look.spin > 0.02) {
+      const a = (now - p.touch.since) / 1700 + (p.x > mate.x ? 0 : Math.PI);
+      look.x += ((p.x + mate.x) / 2 + Math.cos(a) * 21 - look.x) * look.spin;
+      look.y += ((p.y + mate.y) / 2 + Math.sin(a) * 15 - look.y) * look.spin;
+      if (look.spin > 0.5) look.dir = Math.sin(a) > 0.75 ? 'up' : Math.sin(a) < -0.75 ? 'down' : Math.cos(a) > 0 ? 'left' : 'right';
+    }
   }
 
   function drawPerson(look, t, now) {
@@ -1687,17 +1903,28 @@ export function createScene(canvas) {
     c.save();
     c.translate(look.x, look.y - look.rise);
     c.scale(size * (1 - boing), size * (1 + boing));
-    drawAvatar(c, { ...p, seat: look.pose, dir: look.dir, arms: look.arms }, t);
+    const other = p.touch && look.goneAt === null && looks.get(p.touch.with);
+    const reach = other ? { dx: other.x - look.x, dy: other.y - look.y } : null;
+    drawAvatar(c, { ...p, seat: look.pose, dir: look.dir, arms: look.arms, reach }, t);
     c.restore();
   }
 
-  /** Satu frame. `s` = { players, notes, tableFull, sky, paint, playing, game, dimTarget, target, focus } */
+  let people = new Map(); // id -> pemain di frame ini
+  /** Satu frame. `s` = { players, notes, tableFull, sky, paint, playing, game, dimTarget, target, focus, us } */
   function render(s, dt, now) {
     lastState = s;
     const t = now / 1000;
     const ease = 1 - Math.exp(-3.5 * dt);
     tableLamp += ((s.tableFull ? 1 : 0.22) - tableLamp) * ease;
-    dim += (s.dimTarget - dim) * ease;
+    const { us } = s;
+    people = new Map(s.players.map((p) => [p.id, p]));
+    const dancer = s.players.find((p) => p.touch?.kind === 'dance' && people.has(p.touch.with));
+    slow += ((dancer ? 1 : 0) - slow) * (1 - Math.exp(-1.6 * dt));
+    if (dancer) slowAt = { x: (dancer.x + people.get(dancer.touch.with).x) / 2, y: dancer.y };
+    film += ((us.film ? 1 : 0) - film) * ease;
+    dim += (s.dimTarget * (1 - slow) - dim) * ease; // lampunya meredup sendiri saat ada yang berdansa
+    cat.size += (CAT_LEVELS[us.cat.level].size - cat.size) * ease;
+    Object.assign(cat, { wear: us.cat.wear, hungry: us.cat.hungry });
     moveCamera(s.focus, dt);
     sky = s.sky;
     updateCat(now);
@@ -1737,9 +1964,13 @@ export function createScene(canvas) {
 
     c.drawImage(base, 0, 0, W, DRAW_H);
     drawWindow(dt, t);
+    if (gifts.has('clock')) drawTowerPainting(c);
     drawClock(c);
     drawStringLights(t);
     drawNotes(s.notes);
+    drawCalendar(c, us.left, us.party.length > 0);
+    if (us.party.length) drawPartyWall(c, t, us.party);
+    if (gifts.has('music')) drawMusicBox(c, t, now < musicUntil);
 
     if (s.target) {
       const pulse = 1 + Math.sin(t * 7) * 0.14;
@@ -1764,9 +1995,12 @@ export function createScene(canvas) {
       { y: 556, draw: () => { drawChair(c, 'left'); drawChair(c, 'right'); } },
       { y: TABLE.y, draw: () => drawTable(c, tableLamp, t, s.game) },
       { y: HOME.y - 30, draw: () => drawCushion(c) },
+      { y: DESK.y, draw: () => drawDesk(c, t, us.desk, { letter: us.letter, parcel: us.parcel, party: us.party.length > 0 }) },
+      { y: BOWL_AT.y, draw: () => drawBowl(c, us.cat.bowl) },
+      ...(us.party.length ? partyItems(c, t) : []),
       { y: VINYL.y, draw: () => drawVinyl(c, t, s.playing) },
       { y: EASEL.y, draw: () => drawEasel(c, s.paint) },
-      { y: cat.y + 15, draw: () => { drawCat(c, t, now, cat); for (const p of petters) drawPetArm(c, p, t); } },
+      { y: cat.y + 15, draw: () => { drawCat(c, t, now, cat); for (const p of petters) drawPetArm(c, p, t, cat); } },
       { y: 768, draw: () => drawPlant(c, 1346, 768, 1.3, t, 2) },
       { y: 770, draw: () => drawPlant(c, 66, 770, 1.2, t, 4) },
       ...[...looks.values()].map((look) => ({
@@ -1780,9 +2014,17 @@ export function createScene(canvas) {
     for (const item of items) item.draw();
 
     drawLighting();
+    if (us.party.length) drawConfetti(c, t);
+    if (cat.hungry && !cat.moving && now > cat.awakeUntil) drawHungry(c, cat.x - 4, cat.y - 52 * cat.size, t);
     drawHearts(dt);
     const labelScale = Math.min(1.25, Math.max(1, 1 / view.scale));
-    for (const p of [...s.players].sort((a, b) => a.y - b.y)) drawLabels(c, p, looks.get(p.id), now, labelScale);
+    for (const p of [...s.players].sort((a, b) => a.y - b.y)) {
+      const look = looks.get(p.id);
+      const mate = p.touch && looks.get(p.touch.with);
+      look.tag = (look.tag ?? 0) + ((mate ? 1 : 0) - (look.tag ?? 0)) * (1 - Math.exp(-6 * dt));
+      if (mate) look.tagAt = { x: (look.x + mate.x) / 2, side: p.x < mate.p.x || (p.x === mate.p.x && p.touch.lead) ? -1 : 1 };
+      drawLabels(c, p, look, now, labelScale, us.away.get(p.id), look.tag > 0.02 && look.tagAt ? { ...look.tagAt, k: look.tag } : null);
+    }
     const min = toWorld(6, view.w <= 700 ? 112 : 64); // baris tombol atas
     const max = toWorld(view.w - 6, view.h);
     for (const h of s.hints) drawHint(c, h, labelScale, min, max);
@@ -1801,6 +2043,17 @@ export function createScene(canvas) {
     }
   }
 
+  /** Hati bermunculan di sekitar seseorang. */
+  function burst(p, n = 10) {
+    const colors = ['#ff8f9f', '#ffb3a0', '#f26d85'];
+    for (let i = 0; i < n && hearts.length < 70; i++) {
+      hearts.push({
+        x: p.x + (Math.random() - 0.5) * 60, y: p.y - 50, age: -i * 0.09, life: 1.6 + Math.random() * 0.5,
+        size: 0.8 + Math.random() * 0.8, phase: Math.random() * TAU, color: colors[i % 3],
+      });
+    }
+  }
+
   /** Not musik melayang dari pemain gitar. */
   function strum(p) {
     for (let i = 0; i < 2 && hearts.length < 60; i++) {
@@ -1811,5 +2064,5 @@ export function createScene(canvas) {
     }
   }
 
-  return { view, resize, render, toWorld, panBy, stopPan: () => { pan = null; }, petCat, strum, setCat, catWalking: () => cat.moving };
+  return { view, resize, render, toWorld, panBy, stopPan: () => { pan = null; }, petCat, burst, strum, setCat, playMusicBox: (ms) => { musicUntil = performance.now() + ms; }, catWalking: () => cat.moving };
 }

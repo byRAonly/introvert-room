@@ -29,7 +29,11 @@ export const CAT_SPOTS = [
   { x: 1205, y: 540, kind: 'stool' },
   { x: 1030, y: 705, kind: 'bean' },
   { x: 540, y: 405 },
+  { x: 468, y: 690, kind: 'bowl' }, // hanya didatangi saat mangkuknya diisi
 ];
+export const BOWL = CAT_SPOTS.at(-1);
+export const BOWL_AT = { x: 424, y: 693 };
+export const BOWL_SPOT = { x: 392, y: 716, dir: 'right' }; // tempat berdiri untuk mengisinya
 export const CAT_SPEED = 75; // px per detik
 
 export const PET_RANGE = 30;
@@ -100,6 +104,14 @@ export const PAINT = {
   w: 1000, h: 600, maxPoints: 20000,
   colors: ['#3a2630', '#c8453d', '#e0a03b', '#5f9a63', '#3f7fae', '#8d63ad', '#fff8ea'], // terakhir = penghapus
   sizes: [5, 12, 28],
+};
+
+// Puzzle bersama di meja tengah. Bingkai gambarnya di x,y berukuran pw x ph; sisanya tempat keping berserakan.
+export const PUZZLE = {
+  w: 800, h: 920, x: 100, y: 30, pw: 600, ph: 450,
+  sizes: { 12: [4, 3], 24: [6, 4], 48: [8, 6] }, // jumlah keping -> kolom, baris
+  maxPhotos: 12, photoBytes: 300_000, // gambar unggahan per ruangan, dan ukuran tiap berkasnya
+  pictures: ['Senja di Pantai', 'Balon Udara', 'Kucing Berdua', 'Kebun Kincir'], // gambarnya di puzzle.js, urutannya sama
 };
 
 // Reaksi untuk pesan di log chat (nama ikon di icons.js)
