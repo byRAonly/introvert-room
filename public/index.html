@@ -110,13 +110,16 @@
       </details>
 
       <section id="meeting" aria-label="Ruang meeting" hidden>
+        <canvas id="meetingRoom" aria-hidden="true"></canvas>
+        <button id="meetingNotes" title="Buka papan catatan" aria-label="Buka papan catatan" hidden></button>
         <div id="stage" hidden>
           <p id="stageTitle"></p>
           <video id="screenVideo" autoplay playsinline muted></video>
           <p id="stageNote" hidden></p>
+          <button id="stageBig" class="icon"></button>
           <button id="stageFull" class="icon" data-icon="expand" title="Layar penuh" aria-label="Tampilkan layar penuh"></button>
         </div>
-        <ul id="meetingPeople"></ul>
+        <ul id="meetingPeople" class="sr" aria-label="Peserta meeting"></ul>
       </section>
 
       <section id="logPanel" aria-label="Log chat" hidden>

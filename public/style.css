@@ -546,28 +546,21 @@ dialog:not([open]) { transform: translateY(10px) scale(0.98); }
   animation: meeting-in 0.4s ease-out 0.85s backwards;
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: calc(max(10px, env(safe-area-inset-top)) + 54px) 14px calc(var(--dock-h, 76px) + 6px);
-  background: linear-gradient(#3d2b45, #2c1f2a);
+  overflow: hidden;
+  background: #2c1f2a;
   pointer-events: auto;
 }
-#stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: #120c17; border: 5px solid #6d4630; border-radius: 12px; overflow: hidden; }
+#meetingRoom { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Letak keduanya mengikuti TV dan papan di kanvas; diatur app.js */
+#meetingNotes { position: absolute; background: none; border-radius: 6px; }
+#meetingNotes:hover { background: rgba(255, 200, 119, 0.16); }
+#stage { position: absolute; display: grid; place-items: center; background: #120c17; border-radius: 4px; overflow: hidden; }
 #screenVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-#stageTitle { position: absolute; z-index: 1; top: 8px; left: 8px; max-width: calc(100% - 70px); padding: 4px 10px; font-size: 13px; background: var(--panel); border-radius: 9px; }
+#stageTitle { position: absolute; z-index: 1; top: 6px; left: 6px; max-width: calc(100% - 12px); padding: 2px 8px; overflow: hidden; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; background: var(--panel); border-radius: 8px; }
 #stageNote { padding: 16px; text-align: center; color: var(--muted); }
-#stageFull { position: absolute; z-index: 1; right: 8px; bottom: 8px; }
-#meetingPeople { flex: 1; min-height: 0; display: flex; flex-wrap: wrap; justify-content: center; align-content: center; gap: 12px; margin: 0; padding: 4px; overflow-y: auto; list-style: none; }
-#meetingPeople li { position: relative; width: 150px; overflow: hidden; background: rgba(255, 226, 190, 0.09); border: 3px solid transparent; border-radius: 16px; }
-#meetingPeople li.speaking { border-color: #5fd07a; }
-#meetingPeople canvas { display: block; width: 100%; aspect-ratio: 1; }
-#meetingPeople .who { display: block; padding: 5px 8px; overflow: hidden; font-size: 14px; font-weight: 600; text-align: center; white-space: nowrap; text-overflow: ellipsis; background: #6d4630; }
-#meetingPeople .off { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 26px; height: 26px; color: var(--rose); background: var(--panel); border-radius: 50%; }
-#meetingPeople .off svg { width: 15px; height: 15px; }
-#stage:not([hidden]) + #meetingPeople { flex: none; flex-wrap: nowrap; justify-content: safe center; overflow: auto hidden; }
-#stage:not([hidden]) + #meetingPeople li { flex: none; width: 92px; }
-#stage:not([hidden]) + #meetingPeople .who { padding: 3px 5px; font-size: 12px; }
+#stage .icon { position: absolute; z-index: 1; right: 6px; bottom: 6px; width: 38px; height: 38px; opacity: 0.85; }
+#stage #stageBig { right: 50px; }
+#stage .icon:is(:hover, :focus-visible) { opacity: 1; }
 
 #hairDialog { width: min(420px, calc(100% - 24px)); }
 #hairDialog .hairs { margin-top: 12px; }
@@ -805,8 +798,6 @@ dialog.table { width: min(max(660px, calc((var(--app-h, 100vh) - var(--rest)) * 
   .top-info { order: 3; flex-basis: 100%; }
   /* Sebaris dengan tombol voice, di ujung kanan */
   #voiceList { z-index: 1; top: calc(max(10px, env(safe-area-inset-top)) + 50px); left: auto; right: max(10px, env(safe-area-inset-right)); width: 170px; max-height: 40%; }
-  #meeting { padding-top: calc(max(10px, env(safe-area-inset-top)) + 102px); }
-  #meetingPeople li { width: 104px; }
 }
 @media (max-width: 430px) {
   #voiceJoin span, #hairBtn span, #roomName { display: none; }
@@ -820,7 +811,6 @@ dialog.table { width: min(max(660px, calc((var(--app-h, 100vh) - var(--rest)) * 
   #bricksTools button { padding: 0 2px; font-size: 13px; }
 }
 @media (max-height: 480px) {
-  #stage:not([hidden]) + #meetingPeople { display: none; }
   #logPanel { top: 60px; height: auto; left: auto; width: 290px; }
   #toast { top: 62px; }
 }

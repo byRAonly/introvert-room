@@ -274,8 +274,8 @@ function cleanText(value, max) {
   return censor(Array.from(text).slice(0, max).join('').trim());
 }
 
-const publicPlayer = ({ id, name, gender, hair, color, seat, item, voice, channel, sharing, x, y, dir, mate, touch }) => ({
-  id, name, gender, hair, color, seat, item, voice, channel, sharing, x, y, dir, mate, touch,
+const publicPlayer = ({ id, name, gender, hair, color, seat, item, voice, channel, sharing, meetingSeat, x, y, dir, mate, touch }) => ({
+  id, name, gender, hair, color, seat, item, voice, channel, sharing, meetingSeat, x, y, dir, mate, touch,
 });
 
 const VOICE_CHANNELS = ['santai', 'meeting'];
@@ -974,6 +974,7 @@ io.on('connection', (socket) => {
       voice: null, // null | 'on' | 'muted'
       channel: null, // salah satu VOICE_CHANNELS selama di voice
       sharing: false, // sedang membagikan layar di meeting
+      meetingSeat: null, // nomor kursi di ruang meeting
       x: spawn.x,
       y: spawn.y,
       dir: 'down',
@@ -1126,6 +1127,12 @@ io.on('connection', (socket) => {
     const channel = data.state && data.channel;
     if (data.state && !VOICE_CHANNELS.includes(channel)) return fail('invalid', 'Saluran voice tidak dikenal.');
     if (player.voice === data.state && player.channel === channel) return;
+    if (channel !== 'meeting') player.meetingSeat = null;
+    else if (player.channel !== 'meeting') { // kursi kosong pertama; tidak berpindah selama ia di sana
+      const taken = new Set([...room.players.values()].map((p) => p.meetingSeat));
+      player.meetingSeat = 0;
+      while (taken.has(player.meetingSeat)) player.meetingSeat++;
+    }
     Object.assign(player, { voice: data.state, channel, sharing: player.sharing && channel === 'meeting' });
     if (channel === 'meeting') player.item = null; // ditaruh supaya bisa dipakai yang lain
     if (data.state) socket.emit('turn', turnServers(player)); // harus sampai sebelum `state`, yang memulai sambungan
