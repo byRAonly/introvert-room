@@ -41,13 +41,17 @@ export const PET_RANGE = 30;
 // Barang yang bisa dibawa, dan tempat berdiri untuk mengambil/menaruhnya. Gitar hanya ada satu.
 export const ITEMS = {
   coffee: { label: 'kopi', x: 1325, y: 428, dir: 'up' },
+  water: { label: 'air', x: 1132, y: 428, dir: 'up' },
   book: { label: 'buku', x: 175, y: 362, dir: 'up' },
   guitar: { label: 'gitar', x: 1251, y: 616, dir: 'right', single: true },
 };
 export const ITEM_RANGE = 40;
 export const ITEM_MS = 480; // lama barang berpindah antara tangan dan tempatnya
+export const BREW_MS = 24_000; // lama menyeduh kopi (sesuai durasi moka-brew.mp3)
+export const WATER_MS = 1000; // lama mengambil air dari galon
+export const FRESHENER_MS = 1000; // lama semprotan air freshener (air-freshener.mp3)
 export const VR_MS = 1100; // lama memasang / melepas kacamata VR saat masuk / keluar Meeting
-export const SIP_MS = 1500; // lama satu seruputan kopi
+export const SIP_MS = 3000; // lama satu seruputan kopi / air (sesuai durasi slurp.mp3)
 // Baris atas mayor, bawah minor; nadanya di CHORD_NOTES, audio.js
 export const CHORDS = ['C', 'D', 'E', 'F', 'G', 'A', 'B', 'Cm', 'Dm', 'Em', 'Fm', 'Gm', 'Am', 'Bm'];
 

@@ -215,13 +215,13 @@ export function drawDesk(c, t, desk, { letter, parcel, party }) {
 }
 
 /** `left` = hari menuju perayaan terdekat, atau null. */
-export function drawCalendar(c, left, party) {
+export function drawCalendar(c, left, party, holiday = null) {
   const { x, y, w, h } = CALENDAR;
   box(c, x + 3, y + 5, w, h, 5, 'rgba(0,0,0,.25)');
   box(c, x, y, w, h, 5, '#fff3df');
   c.beginPath();
   c.roundRect(x, y, w, 22, [5, 5, 0, 0]);
-  c.fillStyle = party ? '#e8789a' : '#c8553d';
+  c.fillStyle = party ? '#e8789a' : holiday ? '#d64545' : '#c8553d';
   c.fill();
   for (const s of [-1, 1]) line(c, '#5a3a4a', 3, () => { c.moveTo(x + w / 2 + s * 18, y - 4); c.lineTo(x + w / 2 + s * 18, y + 5); });
   const now = new Date();
@@ -230,11 +230,14 @@ export function drawCalendar(c, left, party) {
   c.fillStyle = '#fff3df';
   c.font = `700 12px ${FONT}`;
   c.fillText(now.toLocaleDateString('id-ID', { month: 'short' }).toUpperCase(), x + w / 2, y + 13);
-  c.fillStyle = '#3a2630';
+  c.fillStyle = holiday ? '#c8453d' : '#3a2630';
   c.font = `800 31px ${FONT}`;
   c.fillText(now.getDate(), x + w / 2, y + 44);
   if (party) heart(c, x + w / 2, y + 73, 8, '#e8606a');
-  else if (left !== null) {
+  else if (holiday) {
+    c.font = `16px ${FONT}`;
+    c.fillText(holiday.icon, x + w / 2, y + 72);
+  } else if (left !== null) {
     c.fillStyle = '#c8453d';
     c.font = `700 11px ${FONT}`;
     c.fillText(left === 1 ? 'besok!' : `${left} hari lagi`, x + w / 2, y + 73);
