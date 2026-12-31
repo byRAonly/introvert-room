@@ -7,16 +7,38 @@ import { CAT_LEVELS, GESTURES, PARCELS, TOUCH_RANGE, WEARS } from './us-data.js'
 import { createRoof, dateText } from './roof.js';
 import { createFilm } from './film.js';
 
-const TITLES = { home: 'Kita berdua', question: 'Pertanyaan malam ini', letters: 'Surat', paper: 'Surat', days: 'Hari spesial', parcels: 'Titip sesuatu', cat: 'Kucing' };
+const TITLES = { calendar: 'Kalender', home: 'Kita berdua', question: 'Pertanyaan malam ini', letters: 'Surat', paper: 'Surat', days: 'Hari spesial', parcels: 'Titip sesuatu', cat: 'Kucing' };
 const PARENT = { paper: 'letters' };
 const DAY_NAMES = ['Hari jadian', 'Ulang tahun', 'Pertama ketemu'];
 const EMPTY = {
-  me: null, names: null, party: [], roof: [], cat: { name: null, level: 0, meals: 0, wear: null, hungry: false, full: false, bowl: false, love: [], fan: null },
+  me: null, names: null, days: [], party: [], roof: [], cat: { name: null, level: 0, meals: 0, wear: null, hungry: false, full: false, bowl: false, love: [], fan: null },
   desk: { letters: 0, parcels: [], flowers: false }, film: { on: false, lit: false, who: [] },
 };
 const timeText = (ms) => new Date(ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 const dayText = (ms) => new Date(ms).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
 const inDays = (n) => (n === 0 ? 'hari ini' : n === 1 ? 'besok' : `${n} hari lagi`);
+const dateKey = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+function holidayIcon(desc = '', type = '') {
+  const d = desc.toLowerCase();
+  if (d.includes('imlek')) return '🏮';
+  if (d.includes('nyepi')) return '🕉️';
+  if (d.includes('idul fitri')) return '🕌';
+  if (d.includes('idul adha')) return '🐐';
+  if (d.includes('isra')) return '🌙';
+  if (d.includes('maulid')) return '🕌';
+  if (d.includes('tahun baru islam') || d.includes('hijriyah')) return '☪️';
+  if (d.includes('tahun baru')) return '🎆';
+  if (d.includes('wafat') || d.includes('jumat agung')) return '✝️';
+  if (d.includes('paskah') || d.includes('kebangkitan')) return '🐣';
+  if (d.includes('kenaikan')) return '🕊️';
+  if (d.includes('natal')) return '🎄';
+  if (d.includes('waisak')) return '🪷';
+  if (d.includes('buruh')) return '🛠️';
+  if (d.includes('pancasila')) return '🦅';
+  if (d.includes('kemerdekaan')) return '🇮🇩';
+  return type === 'cuti_bersama' ? '🏖️' : '🎉';
+}
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -70,7 +92,9 @@ export function createUs(app) {
     page = next;
     for (const s of $('usPages').children) s.hidden = s.dataset.page !== page;
     $('usTitle').textContent = page === 'cat' ? catName() : TITLES[page];
-    $('usBack').hidden = page === 'home';
+    $('usBack').hidden = page === 'home' || page === 'calendar';
+    $('tabCalendar')?.setAttribute('aria-pressed', String(page === 'calendar'));
+    $('tabUs')?.setAttribute('aria-pressed', String(page !== 'calendar'));
     $('usStatus').hidden = true;
     $('usPages').scrollTop = 0;
     if (page === 'question') {
@@ -108,7 +132,7 @@ export function createUs(app) {
 
   function render() {
     renderBadge();
-    if (isOpen()) ({ home: renderHome, question: renderQuestion, letters: renderLetters, days: renderDays, parcels: renderParcels, cat: renderCat })[page]?.();
+    if (isOpen()) ({ calendar: renderRealCalendar, home: renderHome, question: renderQuestion, letters: renderLetters, days: renderDays, parcels: renderParcels, cat: renderCat })[page]?.();
   }
 
   /* ---------- Halaman depan ---------- */
@@ -399,10 +423,90 @@ export function createUs(app) {
     });
   });
 
-  /* ---------- Hari spesial ---------- */
+  /* ---------- Hari spesial & kalender sungguhan ---------- */
+
+  let holidays = [];
+  let todayHoliday = null;
+  const holidayMap = new Map();
+  let calYear = new Date().getFullYear();
+  let calMonth = new Date().getMonth();
+
+  function renderRealCalendar() {
+    const grid = $('calGrid');
+    if (!grid) return;
+    const first = new Date(calYear, calMonth, 1);
+    const total = new Date(calYear, calMonth + 1, 0).getDate();
+    const startDay = first.getDay();
+    $('calTitle').textContent = first.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+    const now = new Date();
+    const todayIso = dateKey(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    const specialSet = new Set((us.days ?? []).map((d) => `${d.m}-${d.d}`));
+
+    const cells = [];
+    for (let i = 0; i < startDay; i++) cells.push(el('span', { className: 'cal-cell blank' }));
+    const monthHolidays = [];
+    for (let day = 1; day <= total; day++) {
+      const iso = dateKey(calYear, calMonth + 1, day);
+      const hol = holidayMap.get(iso);
+      if (hol) monthHolidays.push({ day, ...hol });
+      const sun = (startDay + day - 1) % 7 === 0;
+      const cls = ['cal-cell', sun && 'sun', hol && 'holiday', iso === todayIso && 'today', specialSet.has(`${calMonth + 1}-${day}`) && 'special'].filter(Boolean).join(' ');
+      const btn = el('button', {
+        type: 'button',
+        className: cls,
+        title: hol ? `${hol.description} (${hol.holiday_type === 'cuti_bersama' ? 'Cuti Bersama' : 'Libur Nasional'})` : iso,
+        onclick: () => {
+          $('dayDate').value = iso;
+          if (hol) tell(`${day} ${first.toLocaleDateString('id-ID', { month: 'short' })}: ${hol.icon} ${hol.description}`);
+        },
+      }, el('span', {}, String(day)));
+      if (hol) btn.append(el('span', { className: 'cal-ico', 'aria-hidden': 'true' }, hol.icon));
+      cells.push(btn);
+    }
+    grid.replaceChildren(...cells);
+
+    const list = $('calHolidays');
+    if (monthHolidays.length) {
+      list.replaceChildren(...monthHolidays.map((h) => el('li', {},
+        el('span', { 'aria-hidden': 'true' }, h.icon),
+        el('b', {}, `${h.day}:`),
+        el('span', {}, h.description),
+        el('span', { className: 'cal-tag' }, h.holiday_type === 'cuti_bersama' ? 'Cuti Bersama' : 'Libur Nasional'),
+      )));
+    } else {
+      list.replaceChildren(el('li', {}, 'Tidak ada hari libur nasional di bulan ini.'));
+    }
+  }
+
+  $('calPrev').addEventListener('click', () => {
+    calMonth -= 1;
+    if (calMonth < 0) { calMonth = 11; calYear -= 1; }
+    renderRealCalendar();
+  });
+  $('calNext').addEventListener('click', () => {
+    calMonth += 1;
+    if (calMonth > 11) { calMonth = 0; calYear += 1; }
+    renderRealCalendar();
+  });
+  $('calToday').addEventListener('click', () => {
+    const now = new Date();
+    calYear = now.getFullYear();
+    calMonth = now.getMonth();
+    renderRealCalendar();
+  });
+
+  fetch('/api/holidays').then((r) => r.json()).then((res) => {
+    holidays = (res?.data ?? []).map((h) => ({ ...h, icon: holidayIcon(h.description, h.holiday_type) }));
+    holidayMap.clear();
+    for (const h of holidays) holidayMap.set(h.holiday_date, h);
+    const now = new Date();
+    todayHoliday = holidayMap.get(dateKey(now.getFullYear(), now.getMonth() + 1, now.getDate())) ?? null;
+    renderRealCalendar();
+  }).catch(() => {});
 
   $('dayNames').append(...DAY_NAMES.map((name) => el('button', { type: 'button', onclick: () => { $('dayName').value = name; $('dayName').focus(); } }, name)));
   function renderDays() {
+    renderRealCalendar();
     if (busy('dayList')) return;
     $('dayList').replaceChildren(...(us.days.length ? us.days.map((d) => {
       const remove = el('button', { className: 'soft' }, 'Hapus');
@@ -568,7 +672,9 @@ export function createUs(app) {
     app.sound('light');
   });
 
-  $('usBtn').addEventListener('click', () => open());
+  $('tabCalendar')?.addEventListener('click', () => go('calendar'));
+  $('tabUs')?.addEventListener('click', () => go('home'));
+  $('usBtn').addEventListener('click', () => open('home'));
   $('usBack').addEventListener('click', back);
   $('usDialog').addEventListener('cancel', (e) => { if (back()) e.preventDefault(); });
   $('usDialog').addEventListener('close', () => { news = []; });
@@ -632,7 +738,7 @@ export function createUs(app) {
     scene() {
       const next = us.days?.find((d) => d.left > 0);
       return {
-        cat: us.cat, desk: us.desk, party: us.party, left: next?.left ?? null, film: us.film.lit,
+        cat: us.cat, desk: us.desk, party: us.party, left: next?.left ?? null, holiday: todayHoliday, film: us.film.lit,
         letter: readyLetters().length > 0, parcel: myParcels().length > 0,
         away: new Map([...us.film.who.map((id) => [id, 'film']), ...us.roof.map((id) => [id, 'star'])]),
       };

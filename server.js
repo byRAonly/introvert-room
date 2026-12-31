@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 import express from 'express';
 import { Server } from 'socket.io';
 import {
-  BOWL, CAT_SPEED, CAT_SPOTS, CHORDS, COLORS, EMOTES, GENDERS, HAIRS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, MEETING_SEATS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, PUZZLE, REACTIONS, SEATS, SIT_RANGE, SPAWNS, TRACKS, VOTE_MIN_PLAYERS, clampToFloor, clampToMeeting, findPath, hairFor,
+  BOWL, BREW_MS, CAT_SPEED, CAT_SPOTS, CHORDS, COLORS, EMOTES, FRESHENER_MS, GENDERS, HAIRS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, MEETING_SEATS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, PUZZLE, REACTIONS, SEATS, SIP_MS, SIT_RANGE, SPAWNS, TRACKS, VOTE_MIN_PLAYERS, WATER_MS, clampToFloor, clampToMeeting, findPath, hairFor,
 } from './public/world.js';
 import { BRICKS, MODELS, cleanBrick, currentLayer, landing } from './public/bricks-data.js';
 import { LAST, boxAct, boxMoved, boxStep, setBox } from './public/box-data.js';
@@ -23,6 +23,8 @@ const PASSWORD_MIN = 8;
 const PASSWORD_MAX = 64;
 const CAT_COMBO = 5; // jumlah elusan beruntun sampai kucing berguling
 const CAT_COMBO_GAP = 3000; // ms
+const CAT_ANGRY_COUNT = 10; // elusan dalam jeda singkat membuat kucing marah
+const CAT_ANGRY_WINDOW = 5000; // ms
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(rootDir, 'public');
 
@@ -95,8 +97,9 @@ app.post('/photos', (req, res, next) => {
   const data = req.body;
   const jpeg = Buffer.isBuffer(data) && data.length > 100 && data.readUIntBE(0, 3) === 0xffd8ff;
   if (!jpeg) return res.status(400).json(fail('invalid', 'Berkas itu bukan gambar yang didukung.'));
+  const forNote = req.ticket.kind === 'note';
   const photos = room.saved.photos ??= [];
-  if (photos.length >= PUZZLE.maxPhotos) return res.status(409).json(fail('full', photosFull));
+  if (!forNote && photos.length >= PUZZLE.maxPhotos) return res.status(409).json(fail('full', photosFull));
   const id = randomBytes(16).toString('hex');
   try {
     fs.mkdirSync(PHOTO_DIR, { recursive: true });
@@ -105,14 +108,34 @@ app.post('/photos', (req, res, next) => {
     console.error('Gagal menyimpan gambar:', err.message);
     return res.status(500).json(fail('save_failed', 'Gambarnya gagal disimpan di server. Coba lagi.'));
   }
-  photos.push({ id, name: player.name, by: player.author });
-  save(room);
-  sendPhotos(room);
+  if (!forNote) {
+    photos.push({ id, name: player.name, by: player.author });
+    save(room);
+    sendPhotos(room);
+  }
   res.json({ ok: true, id });
 });
 app.use((err, _req, res, next) => {
   if (err.type !== 'entity.too.large') return next(err);
   res.status(413).json(fail('too_large', 'Gambarnya terlalu besar.'));
+});
+
+let holidayCache = { at: 0, data: [] };
+app.get('/api/holidays', async (_req, res) => {
+  const now = Date.now();
+  if (holidayCache.data.length && now - holidayCache.at < 6 * 3600_000) {
+    return res.json({ ok: true, data: holidayCache.data });
+  }
+  try {
+    const health = await fetch('https://app.opica.id/api-libur/api/health', { signal: AbortSignal.timeout(5000) }).then((r) => r.json());
+    if (health?.status !== 'ok') throw new Error('unhealthy');
+    const body = await fetch('https://app.opica.id/api-libur/api', { signal: AbortSignal.timeout(6000) }).then((r) => r.json());
+    const list = Array.isArray(body?.data) ? body.data : [];
+    holidayCache = { at: now, data: list };
+    res.json({ ok: true, data: list });
+  } catch {
+    res.json({ ok: false, data: holidayCache.data });
+  }
 });
 
 const server = http.createServer(app);
@@ -210,6 +233,7 @@ function removeUnusedRooms() {
   for (const { id } of unused) {
     homes.delete(id);
     for (const photo of savedRooms.get(id)?.photos ?? []) deletePhoto(photo.id);
+    for (const note of savedRooms.get(id)?.notes ?? []) if (note.photo) deletePhoto(note.photo);
     savedRooms.delete(id);
   }
   writeSaved();
@@ -268,10 +292,11 @@ function openSaved(code) {
 const has = (obj, key) => typeof key === 'string' && Object.hasOwn(obj, key);
 
 /** Rapikan teks dari klien: buang karakter kontrol, rapatkan spasi, batasi panjang. */
-function cleanText(value, max) {
+function cleanText(value, max, allowExplicit = false) {
   if (typeof value !== 'string') return '';
   const text = value.replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]+/gu, ' ').replace(/\s+/g, ' ').trim();
-  return censor(Array.from(text).slice(0, max).join('').trim());
+  const trimmed = Array.from(text).slice(0, max).join('').trim();
+  return allowExplicit ? trimmed : censor(trimmed);
 }
 
 const publicPlayer = ({ id, name, gender, hair, color, seat, item, voice, channel, sharing, meetingSeat, meetingAt, x, y, dir, mate, touch }) => ({
@@ -308,6 +333,7 @@ function voiceSignal(data) {
 }
 
 const roomState = (room) => ({
+  explicit: Boolean(room.explicit),
   players: [...room.players.values()].map(publicPlayer),
 });
 
@@ -352,6 +378,8 @@ function removePlayer(socket) {
     clearTimeout(room.music?.handle);
     clearTimeout(room.vote?.handle);
     clearTimeout(room.invite?.handle);
+    clearTimeout(room.ambient?.gallon);
+    clearTimeout(room.ambient?.freshener);
     couple.close(room);
     rooms.delete(room.code);
     if (!hasContent(room.saved)) savedRooms.delete(room.code);
@@ -392,6 +420,27 @@ function moveCat(room, to = null) {
   cat.arrivesAt = Date.now() + cat.duration;
   io.to(room.code).emit('cat', catInfo(room));
   scheduleCat(room, to === null ? undefined : 0.35);
+}
+
+function scheduleAmbient(room, kind) {
+  const delay = 5000 + Math.random() * 115_000;
+  room.ambient[kind] = setTimeout(() => {
+    if (!rooms.has(room.code)) return;
+    const now = Date.now();
+    if (now < room.ambient.busyUntil) {
+      const wait = room.ambient.busyUntil - now + 500 + Math.random() * 4500;
+      room.ambient[kind] = setTimeout(() => {
+        if (!rooms.has(room.code)) return;
+        scheduleAmbient(room, kind);
+      }, wait);
+      return;
+    }
+    const duration = kind === 'freshener' ? FRESHENER_MS : WATER_MS;
+    room.ambient.busyUntil = now + duration + 5000; // durasi SFX + 5 detik jeda anti-overlap
+    const shocked = kind === 'freshener' && Math.random() < 0.2;
+    io.to(room.code).emit('ambient', { kind, shocked });
+    scheduleAmbient(room, kind);
+  }, delay);
 }
 
 /* ---------- Musik bersama ---------- */
@@ -883,7 +932,7 @@ io.on('connection', (socket) => {
       if (!passwordValid(data.password)) return ack(fail('invalid', `Kata sandinya minimal ${PASSWORD_MIN} karakter ya.`));
       if (homes.size >= MAX_ROOMS) return ack(fail('server_full', 'Server ini sudah penuh, belum bisa membuat ruangan baru.'));
       if (creations.count(ip) >= ROOMS_PER_DAY) return ack(fail('too_many_rooms', 'Kamu sudah membuat banyak ruangan hari ini. Coba lagi besok.'));
-      home = { id: `r-${randomBytes(8).toString('hex')}`, code: newCode(), old: [], usedAt: 0 }; // baru disimpan setelah isian lain sah
+      home = { id: `r-${randomBytes(8).toString('hex')}`, code: newCode(), old: [], explicit: Boolean(data.explicit), usedAt: 0 }; // baru disimpan setelah isian lain sah
     } else {
       const asHost = data.mode === 'host';
       home = findHome(data.code, asHost);
@@ -897,7 +946,7 @@ io.on('connection', (socket) => {
       }
     }
 
-    const name = cleanText(data.name, LIMITS.name);
+    const name = cleanText(data.name, LIMITS.name, Boolean(home.explicit));
     const code = home.id;
     const token = typeof data.token === 'string' ? data.token.slice(0, 64) : '';
     if (!name) return ack(fail('invalid', 'Isi nama panggilan dulu ya.'));
@@ -942,8 +991,9 @@ io.on('connection', (socket) => {
     let room = rooms.get(code);
     if (!room) {
       room = {
-        code, players: new Map(), saved: openSaved(code), history: [], nextMessageId: Date.now(),
+        code, explicit: Boolean(home.explicit), players: new Map(), saved: openSaved(code), history: [], nextMessageId: Date.now(),
         cat: { combo: 0, at: 0, spot: 0, path: null, duration: 0, arrivesAt: 0, handle: null },
+        ambient: { busyUntil: 0, gallon: null, freshener: null },
         music: null, game: null, invite: null, vote: null, spared: new Map(),
         questSlots: { terang: null, gema: null }, // id pemain tiap peran
         questOpen: new Set(), // yang sedang membuka petualangan
@@ -951,6 +1001,8 @@ io.on('connection', (socket) => {
       };
       rooms.set(code, room);
       scheduleCat(room);
+      scheduleAmbient(room, 'gallon');
+      scheduleAmbient(room, 'freshener');
     }
 
     const others = [...room.players.values()];
@@ -1018,6 +1070,7 @@ io.on('connection', (socket) => {
   });
 
   onPlayer('move', [30, 40], (data, player, room) => {
+    if (Date.now() < (player.brewingUntil ?? 0)) return;
     if (player.seat || !Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
     if (!couple.mayMove(room, player)) return;
     Object.assign(player, clampToFloor(data.x, data.y));
@@ -1028,6 +1081,7 @@ io.on('connection', (socket) => {
   });
 
   onPlayer('sit', [4, 8], (data, player, room) => {
+    if (Date.now() < (player.brewingUntil ?? 0)) return fail('brewing', 'Tunggu kopi selesai diseduh ya.');
     if (!has(SEATS, data.seat)) return fail('invalid', 'Kursi tidak dikenal.');
     if (player.seat) return fail('already_seated', 'Kamu sudah duduk.');
     if ([...room.players.values()].some((p) => p.seat === data.seat)) {
@@ -1049,7 +1103,7 @@ io.on('connection', (socket) => {
   });
 
   onPlayer('chat', [1.5, 6], (data, player, room) => {
-    const text = cleanText(data.text, LIMITS.chat);
+    const text = cleanText(data.text, LIMITS.chat, room.explicit);
     if (!text) return fail('invalid', 'Pesannya kosong.');
     const message = { key: room.nextMessageId++, id: player.id, name: player.name, color: player.color, text, at: Date.now(), reactions: {} };
     const source = room.history.find((m) => m.key === data.replyTo);
@@ -1121,6 +1175,13 @@ io.on('connection', (socket) => {
     io.to(room.code).emit('emote', { id: player.id, type: data.type });
   });
 
+  onPlayer('idle', [1, 3], (data, player, room) => {
+    const kinds = ['sleep_stand', 'sleep_sit', 'stretch', 'snack', 'phone'];
+    if (!kinds.includes(data.kind)) return;
+    const variant = typeof data.variant === 'string' ? data.variant.slice(0, 20) : null;
+    io.to(room.code).emit('idle', { id: player.id, kind: data.kind, variant });
+  });
+
   /* Voice chat: suaranya langsung antar browser, server hanya mencatat siapa yang ikut & mengantar perkenalan */
 
   onPlayer('voice', [2, 6], (data, player, room) => {
@@ -1187,26 +1248,58 @@ io.on('connection', (socket) => {
     io.to(target.id).emit('voice_signal', { from: player.id, data: signal });
   });
 
+  onPlayer('note_photo_ticket', [0.2, 5], (_data, player, room) => {
+    for (const [id, t] of tickets) if (t.until < Date.now() || t.player === player.id) tickets.delete(id);
+    const ticket = randomBytes(16).toString('hex');
+    tickets.set(ticket, { kind: 'note', room: room.code, player: player.id, until: Date.now() + 60_000 });
+    return { ok: true, ticket };
+  });
+
   onPlayer('add_note', [0.5, 4], (data, player, room) => {
-    const text = cleanText(data.text, LIMITS.note);
-    if (!text) return fail('invalid', 'Catatannya masih kosong.');
+    const text = cleanText(data.text, LIMITS.note, room.explicit);
+    const photo = typeof data.photo === 'string' && /^[0-9a-f]{32}$/.test(data.photo)
+      && fs.existsSync(path.join(PHOTO_DIR, `${data.photo}.jpg`)) ? data.photo : null;
+    if (!text && !photo) return fail('invalid', 'Catatannya masih kosong.');
     const { saved } = room;
+    const slot = saved.notes.length;
+    const clampNum = (v, min, max, fallback) => (typeof v === 'number' && Number.isFinite(v)
+      ? Math.max(min, Math.min(max, Math.round(v * 10) / 10)) : fallback);
     saved.notes.push({
       id: saved.nextNoteId++,
       text,
+      ...(photo && { photo }),
+      x: clampNum(data.x, 0, 88, (slot % 3) * 31 + 3),
+      y: clampNum(data.y, 0, 88, (Math.floor(slot / 3) % 3) * 30 + 4),
+      w: clampNum(data.w, 12, 60, 24),
       author: player.name,
       color: NOTE_COLORS.includes(data.color) ? data.color : NOTE_COLORS[0],
     });
-    if (saved.notes.length > LIMITS.notes) saved.notes.shift();
+    if (saved.notes.length > LIMITS.notes) {
+      const removed = saved.notes.shift();
+      if (removed?.photo) deletePhoto(removed.photo);
+    }
     save(room);
     io.to(room.code).emit('notes', saved.notes);
+  });
+
+  onPlayer('move_note', [4, 12], (data, _player, room) => {
+    const note = room.saved.notes.find((n) => n.id === data.id);
+    if (!note) return;
+    const valid = ['x', 'y', 'w'].some((k) => typeof data[k] === 'number' && Number.isFinite(data[k]));
+    if (!valid) return fail('invalid', 'Posisi tidak valid.');
+    if (typeof data.x === 'number' && Number.isFinite(data.x)) note.x = Math.max(0, Math.min(88, Math.round(data.x * 10) / 10));
+    if (typeof data.y === 'number' && Number.isFinite(data.y)) note.y = Math.max(0, Math.min(88, Math.round(data.y * 10) / 10));
+    if (typeof data.w === 'number' && Number.isFinite(data.w)) note.w = Math.max(12, Math.min(60, Math.round(data.w * 10) / 10));
+    save(room);
+    io.to(room.code).emit('notes', room.saved.notes);
   });
 
   onPlayer('delete_note', [2, 6], (data, _player, room) => {
     const { saved } = room;
     const index = saved.notes.findIndex((n) => n.id === data.id);
     if (index < 0) return;
-    saved.notes.splice(index, 1);
+    const [removed] = saved.notes.splice(index, 1);
+    if (removed?.photo) deletePhoto(removed.photo);
     save(room);
     io.to(room.code).emit('notes', saved.notes);
   });
@@ -1607,17 +1700,37 @@ io.on('connection', (socket) => {
   const nearItem = (p, item) => !p.seat && Math.hypot(p.x - item.x, p.y - item.y) <= ITEM_RANGE;
 
   onPlayer('use_item', [3, 6], (data, player, room) => {
+    if (Date.now() < (player.brewingUntil ?? 0)) return fail('brewing', 'Tunggu kopi selesai diseduh ya.');
     if (!has(ITEMS, data.item)) return fail('invalid', 'Barang tidak dikenal.');
     const item = ITEMS[data.item];
     if (!nearItem(player, item)) return fail('too_far', 'Dekati dulu barangnya.');
     if (player.item) return fail('hands_full', `Taruh dulu ${ITEMS[player.item].label}nya.`);
     const holder = item.single && [...room.players.values()].find((p) => p !== player && p.item === data.item);
     if (holder) return fail('item_taken', `Sedang dipakai ${holder.name}.`);
+    if (data.item === 'coffee' || data.item === 'water') {
+      const now = Date.now();
+      const busyKey = data.item === 'coffee' ? 'brewingUntil' : 'waterUntil';
+      if (now < (room[busyKey] ?? 0)) return fail('brewing', data.item === 'coffee' ? 'Mesin kopi sedang menyeduh.' : 'Galon sedang dipakai.');
+      const duration = data.item === 'coffee' ? BREW_MS : WATER_MS;
+      const until = now + duration;
+      room[busyKey] = until;
+      player.brewingUntil = until;
+      io.to(room.code).emit('brew', { id: player.id, item: data.item, duration });
+      setTimeout(() => {
+        if (!room.players.has(player.id) || player.brewingUntil !== until) return;
+        player.brewingUntil = 0;
+        room[busyKey] = 0;
+        player.item = data.item;
+        broadcastState(room);
+      }, duration);
+      return;
+    }
     player.item = data.item;
     broadcastState(room);
   });
 
   onPlayer('drop_item', [3, 6], (_data, player, room) => {
+    if (Date.now() < (player.brewingUntil ?? 0)) return fail('brewing', 'Tunggu kopi selesai diseduh ya.');
     if (!player.item) return;
     if (!nearItem(player, ITEMS[player.item])) return fail('too_far', 'Taruh di tempatnya ya.');
     player.item = null;
@@ -1625,19 +1738,29 @@ io.on('connection', (socket) => {
   });
 
   onPlayer('sip', [1, 2], (_data, player, room) => {
-    if (player.item !== 'coffee') return fail('invalid', 'Ambil kopinya dulu.');
-    io.to(room.code).emit('sip', { id: player.id });
+    if (Date.now() < (player.brewingUntil ?? 0)) return fail('brewing', 'Tunggu sebentar ya.');
+    if (player.item !== 'coffee' && player.item !== 'water') return fail('invalid', 'Ambil kopi atau airnya dulu.');
+    player.brewingUntil = Date.now() + SIP_MS;
+    io.to(room.code).emit('sip', { id: player.id, duration: SIP_MS });
   });
 
   onPlayer('strum', [6, 10], (data, player, room) => {
     if (player.item !== 'guitar' || !CHORDS.includes(data.chord)) return fail('invalid', 'Ambil gitarnya dulu.');
-    io.to(room.code).emit('strum', { id: player.id, chord: data.chord });
+    const tone = ['acoustic', 'rock', 'jazz'].includes(data.tone) ? data.tone : 'acoustic';
+    io.to(room.code).emit('strum', { id: player.id, chord: data.chord, tone });
+  });
+
+  onPlayer('tune_guitar', [1, 3], (data, player, room) => {
+    if (player.item !== 'guitar') return fail('invalid', 'Ambil gitarnya dulu.');
+    const tone = ['acoustic', 'rock', 'jazz'].includes(data.tone) ? data.tone : 'acoustic';
+    io.to(room.code).emit('tune_guitar', { id: player.id, tone });
   });
 
   saga.register(onPlayer);
   couple.register(onPlayer);
 
   onPlayer('pet_cat', [5, 10], (_data, player, room) => {
+    if (Date.now() < (player.brewingUntil ?? 0)) return fail('brewing', 'Tunggu kopi selesai diseduh ya.');
     const near = (s) => Math.hypot(player.x - s.x, player.y - s.y);
     if (room.cat.arrivesAt > Date.now()) return fail('cat_walking', 'Kucingnya sedang jalan.');
     const spots = PET_SPOTS[room.cat.spot];
@@ -1647,11 +1770,21 @@ io.on('connection', (socket) => {
     // Elusan beruntun dari siapa pun di ruangan dihitung bersama.
     const now = Date.now();
     const { cat } = room;
+    cat.recentPets = (cat.recentPets ?? []).filter((ts) => now - ts < CAT_ANGRY_WINDOW);
+    cat.recentPets.push(now);
+    if (cat.recentPets.length >= CAT_ANGRY_COUNT) {
+      cat.recentPets = [];
+      cat.combo = 0;
+      cat.at = 0; // supaya langsung mau berpindah tempat
+      io.to(room.code).emit('pet_cat', { id: player.id, spot, roll: false, angry: true });
+      moveCat(room);
+      return;
+    }
     cat.combo = now - cat.at < CAT_COMBO_GAP ? cat.combo + 1 : 1;
     cat.at = now;
     const roll = cat.combo >= CAT_COMBO;
     if (roll) cat.combo = 0;
-    io.to(room.code).emit('pet_cat', { id: player.id, spot, roll });
+    io.to(room.code).emit('pet_cat', { id: player.id, spot, roll, angry: false });
     couple.petted(room, player);
   });
 

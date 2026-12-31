@@ -1,5 +1,5 @@
 import {
-  CHORDS, COLORS, EMOTES, GENDERS, H, HAIRS, ITEMS, ITEM_MS, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_SPOTS, PLAYER_SPOT, PUZZLE, REACTIONS, SEATS, SIP_MS, TRACKS, VOTE_MIN_PLAYERS, VR_MS, W, findPath, hairFor, isBlocked,
+  CHORDS, COLORS, EMOTES, FRESHENER_MS, GENDERS, H, HAIRS, ITEMS, ITEM_MS, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_SPOTS, PLAYER_SPOT, PUZZLE, REACTIONS, SEATS, SIP_MS, TRACKS, VOTE_MIN_PLAYERS, VR_MS, W, findPath, hairFor, isBlocked,
 } from './world.js';
 import { GUIDE, createScene, drawAvatar, hotspotAt, personAt, setGifts, spotsNear } from './scene.js';
 import { createMeetingScene } from './scene-meeting.js';
@@ -9,7 +9,7 @@ import { createUs } from './us.js';
 import { createPad } from './gamepad.js';
 import { iconSvg } from './icons.js';
 import {
-  boxSound, ping, playChord, playTrack, purr, setDucked, setEffects, setMusicAudible, setRain, setRainLevel, questSound, snap, unlockAudio, wakeAudio,
+  bookSound, boxSound, brushStroke, coffeeSound, freshenerSound, gallonBubbleSound, hiss, ping, playChord, playTrack, playTuneTab, preloadGuitar, purr, setDucked, setEffects, setMusicAudible, setRain, setRainLevel, sipSound, sitSound, questSound, snap, unlockAudio, vinylSound, wakeAudio, waterSound,
 } from './audio.js';
 import { outside } from './weather.js';
 import { setTurnServers } from './rtc.js';
@@ -56,6 +56,13 @@ let questCalled = false; // ada teman yang menunggu di balik jam
 // Gerak pemain lokal
 const keys = new Set();
 let path = [];
+let brewingUntil = 0;
+let lastActiveAt = performance.now();
+function markActive() {
+  lastActiveAt = performance.now();
+  const self = me();
+  if (self) self.idle = null;
+}
 let targetSeat = null;
 let targetItem = null; // { name, next }
 let targetVinyl = false;
@@ -238,6 +245,11 @@ function setMode(next) {
   $('passwordLabel').textContent = password ?? '';
   $('password').placeholder = mode === 'create' ? `Minimal ${PASSWORD_MIN} karakter` : '';
   $('password').autocomplete = mode === 'create' ? 'new-password' : 'current-password';
+  $('explicitField').hidden = mode !== 'create';
+  if (mode !== 'create') {
+    $('explicitHint').hidden = true;
+    $('explicitHelp').setAttribute('aria-expanded', 'false');
+  }
   $('joinBtn').textContent = button;
   if (session) return;
   showJoinError('');
@@ -261,6 +273,19 @@ if (!readInviteLink()) {
   setMode(Object.hasOwn(MODES, last ?? '') ? last : codes.host ? 'host' : 'create');
 }
 window.addEventListener('hashchange', readInviteLink);
+
+$('explicitHelp').addEventListener('click', () => {
+  const open = $('explicitHint').hidden;
+  $('explicitHint').hidden = !open;
+  $('explicitHelp').setAttribute('aria-expanded', String(open));
+});
+document.addEventListener('click', (e) => {
+  if ($('explicitHint').hidden) return;
+  if (!e.target.closest('.help-wrap')) {
+    $('explicitHint').hidden = true;
+    $('explicitHelp').setAttribute('aria-expanded', 'false');
+  }
+});
 
 $('name').value = store.get('localStorage', 'ir-name') ?? '';
 
@@ -299,7 +324,7 @@ $('joinForm').addEventListener('submit', (e) => {
   store.set('localStorage', 'ir-gender', gender);
   store.set('localStorage', 'ir-hair', hair);
   store.set('localStorage', 'ir-color', color);
-  join({ name, gender, hair, color, mode, code, password: mode === 'guest' ? '' : password });
+  join({ name, gender, hair, color, mode, code, password: mode === 'guest' ? '' : password, explicit: mode === 'create' && $('explicit').checked });
 });
 
 function join(profile) {
@@ -421,6 +446,7 @@ function leaveRoom(message = '') {
 /* ---------- Sinkronisasi dari server ---------- */
 
 function applyState(state, silent = false) {
+  $('explicitBadge').hidden = !state.explicit;
   const seen = new Set();
   for (const data of state.players) {
     seen.add(data.id);
@@ -457,13 +483,23 @@ function applyState(state, silent = false) {
     Object.assign(p, { hair: data.hair, voice: data.voice, channel: data.channel, sharing: data.sharing });
     stroll.apply(p, data, isMe);
     if (p.item !== data.item) {
-      p.itemMove = { item: data.item ?? p.item, taking: Boolean(data.item), at: performance.now() };
+      const now = performance.now();
+      p.itemMove = { item: data.item ?? p.item, taking: Boolean(data.item), at: now };
+      if (data.item === 'book') bookSound();
+      if (data.item === 'guitar') preloadGuitar(guitarTone);
     }
     p.item = data.item;
     if (isMe && seatRequest === 'stand') continue; // sudah berdiri duluan di layar sendiri
     const seatChanged = p.seat !== data.seat;
     p.seat = data.seat;
     if (seatChanged) {
+      const now = performance.now();
+      p.idle = null;
+      if (isMe) lastActiveAt = now;
+      if (data.seat) {
+        p.seatAt = now;
+        sitSound(SEATS[data.seat].kind);
+      }
       Object.assign(p, { x: data.x, y: data.y, tx: data.x, ty: data.y, dir: data.dir, moving: false });
       if (isMe) stopMoving();
       if (isMe && data.seat && !store.get('localStorage', 'ir-stand')) {
@@ -494,6 +530,7 @@ socket.on('meeting_move', ({ id, ...at }) => {
 socket.on('move', ({ id, x, y, dir }) => {
   const p = players.get(id);
   if (!p || p.seat || (id === session?.id && p.moving && (path.length || keys.size))) return; // kita sendiri yang sedang memimpin
+  p.idle = null;
   Object.assign(p, { tx: x, ty: y, dir });
 });
 
@@ -554,7 +591,14 @@ socket.on('cat', (info) => {
 });
 
 function setMusicInfo(info) {
+  const prev = track;
   track = info ? info.track : null;
+  if (prev !== track) {
+    const now = performance.now();
+    const putting = track !== null;
+    vinylSound(putting);
+    scene.vinylAction(putting, now);
+  }
   playTrack(info);
   renderTracks();
 }
@@ -569,21 +613,87 @@ socket.on('music', ({ music, by }) => {
 socket.on('emote', ({ id, type }) => {
   const p = players.get(id);
   const now = performance.now();
-  if (p) p.emote = { type, at: now, until: now + (type === 'dance' ? 5000 : 2600) };
+  if (p) {
+    p.idle = null;
+    p.emote = { type, at: now, until: now + (type === 'dance' ? 5000 : 2600) };
+  }
 });
 
-socket.on('sip', ({ id }) => {
+socket.on('idle', ({ id, kind, variant }) => {
   const p = players.get(id);
-  if (p) p.sipAt = performance.now();
+  const now = performance.now();
+  if (p) p.idle = { kind, variant, at: now, until: now + 8000 };
 });
 
-socket.on('strum', ({ id, chord }) => {
+socket.on('ambient', ({ kind, shocked }) => {
+  const now = performance.now();
+  if (kind === 'gallon') {
+    gallonBubbleSound();
+    scene.gallonBubble(now);
+    return;
+  }
+  if (kind === 'freshener') {
+    freshenerSound();
+    scene.sprayFreshener(now, FRESHENER_MS);
+    if (shocked) {
+      for (const p of players.values()) {
+        p.idle = null;
+        const dx = 241 - p.x;
+        const dy = 138 - p.y;
+        p.dir = p.seat ? (dx < 0 ? 'left' : 'right')
+          : Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : 'up';
+        p.emote = { type: 'shock', at: now, until: now + 2000 };
+      }
+    }
+  }
+});
+
+socket.on('sip', ({ id, duration = SIP_MS }) => {
+  const now = performance.now();
+  const p = players.get(id);
+  if (p) {
+    p.idle = null;
+    p.sipAt = now;
+  }
+  if (id === session?.id) {
+    brewingUntil = Math.max(brewingUntil, now + duration);
+    stopMoving();
+    markActive();
+  }
+  sipSound();
+});
+
+socket.on('brew', ({ id, item = 'coffee', duration }) => {
+  const now = performance.now();
+  if (id === session?.id) {
+    brewingUntil = now + duration;
+    stopMoving();
+  }
+  if (item === 'water') {
+    waterSound();
+    scene.pourWater(now, duration);
+  } else {
+    coffeeSound();
+    scene.brewCoffee(now, duration);
+  }
+});
+
+socket.on('strum', ({ id, chord, tone }) => {
   const p = players.get(id);
   if (p) {
     p.strumUntil = performance.now() + 450;
     scene.strum(p);
   }
-  playChord(chord);
+  playChord(chord, tone);
+});
+
+socket.on('tune_guitar', ({ id, tone }) => {
+  const p = players.get(id);
+  if (p) {
+    p.strumUntil = performance.now() + 2700;
+    scene.strum(p);
+  }
+  playTuneTab(tone);
 });
 
 socket.on('notes', (list) => {
@@ -591,18 +701,19 @@ socket.on('notes', (list) => {
   renderNotes();
 });
 
-socket.on('pet_cat', ({ id, spot, roll }) => {
+socket.on('pet_cat', ({ id, spot, roll, angry }) => {
   const now = performance.now();
   const p = players.get(id);
   if (p) {
     // Klik beruntun memperpanjang belaian yang sama
-    p.pet = { spot, until: now + 1300 };
+    p.pet = { spot, until: now + (angry ? 400 : 1300) };
     p.dir = p.pet.spot.dir;
     const self = me();
     if (id < self.id && !self.seat && !path.length && distance(self, p.pet.spot) < 2) stepAside(self, p.pet.spot);
   }
-  scene.petCat(now, roll);
-  purr(roll);
+  scene.petCat(now, roll, angry);
+  if (angry) hiss();
+  else purr(roll);
 });
 
 socket.on('kicked', ({ minutes, by }) => leaveRoom(`Kamu dikeluarkan ${by ? `oleh ${by}` : 'lewat voting'}. Kamu bisa masuk lagi ${minutes} menit lagi.`));
@@ -1144,7 +1255,7 @@ function goPet() {
     const free = petSpots().filter((s) => !petterAt(s));
     spot = (free.length ? free : petSpots()).reduce((a, b) => (distance(p, b) < distance(p, a) ? b : a));
     walkTo(spot.x, spot.y);
-    if (p.seat) return; // belum bisa berdiri (koneksi putus)
+    if (p.seat || now < brewingUntil) return; // belum bisa berdiri (koneksi putus)
   }
   targetPet = spot;
 }
@@ -1260,7 +1371,10 @@ function updateMe(p, dt, now) {
   if (!path.length && targetPet) arriveAtCat(p);
   if (!path.length && targetItem) arriveAtItem(p);
   if (!path.length && targetVinyl) arriveAtVinyl(p);
-  if (!p.seat && now - lastSent.at >= SEND_EVERY) sendMove(p, now);
+  if (!p.seat && now - lastSent.at >= SEND_EVERY) {
+    markActive();
+    sendMove(p, now);
+  }
 }
 
 function updateFriend(p, dt) {
@@ -1332,6 +1446,11 @@ $('chatInput').addEventListener('focus', () => scene.stopPan()); // avatar sendi
 
 $('room').addEventListener('click', (e) => {
   if (!session || drag?.moved) return; // baru selesai menggeser, bukan tap
+  markActive();
+  if (performance.now() < brewingUntil) {
+    toast('Tunggu sebentar, masih diproses ya.', 2000);
+    return;
+  }
   const typing = wasTyping;
   wasTyping = false;
   document.activeElement?.blur();
@@ -1354,7 +1473,7 @@ function useSpot(spot) {
   else if (spot.type === 'musicbox') send('music_box', {});
   else if (spot.type === 'person') us.touchMenu(spot.person);
   else if (spot.type === 'letters' || spot.type === 'parcels') us.open(spot.type);
-  else if (spot.type === 'calendar') us.open('days');
+  else if (spot.type === 'calendar') us.open('calendar');
   else if (spot.type === 'window') us.roof.open();
   else if (spot.type === 'bowl') us.feed();
   else if (spot.type === 'table' && game) openDialog('gameDialog');
@@ -1440,11 +1559,36 @@ $('sipBtn').addEventListener('click', () => {
   const sipping = performance.now() - (me()?.sipAt ?? -SIP_MS) < SIP_MS;
   if (!sipping && socket.connected) socket.emit('sip', {});
 });
+const GUITAR_TONES = [
+  ['acoustic', 'Acoustic'],
+  ['rock', 'Rock'],
+  ['jazz', 'Jazz'],
+];
+let guitarTone = store.get('localStorage', 'ir-guitar-tone');
+if (!GUITAR_TONES.some(([k]) => k === guitarTone)) guitarTone = 'acoustic';
+for (const [key, label] of GUITAR_TONES) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.setAttribute('aria-pressed', String(guitarTone === key));
+  b.addEventListener('click', () => {
+    guitarTone = key;
+    store.set('localStorage', 'ir-guitar-tone', key);
+    preloadGuitar(key);
+    for (const other of $('guitarTones').children) other.setAttribute('aria-pressed', String(other === b));
+  });
+  $('guitarTones').append(b);
+}
+const tuneBtn = document.createElement('button');
+tuneBtn.textContent = 'Setem';
+tuneBtn.className = 'tune-btn';
+tuneBtn.title = 'Mainkan tab setem (90 BPM)';
+tuneBtn.addEventListener('click', () => socket.connected && socket.emit('tune_guitar', { tone: guitarTone }));
+$('guitarTones').append(tuneBtn);
 for (const chord of CHORDS) {
   const b = document.createElement('button');
   b.textContent = chord;
   b.setAttribute('aria-label', `Kunci ${chord}`);
-  b.addEventListener('click', () => socket.connected && socket.emit('strum', { chord }));
+  b.addEventListener('click', () => socket.connected && socket.emit('strum', { chord, tone: guitarTone }));
   $('chords').append(b);
 }
 
@@ -1453,16 +1597,22 @@ function updateDock() {
   renderVoiceList();
   const item = me()?.item;
   const atTable = SEATS[me()?.seat]?.kind === 'chair';
-  $('gameBtn').hidden = !atTable || inMeeting() || Boolean(game) || (Boolean(invite) && invite.from !== session.id);
-  $('gameBtn').textContent = invite ? `Menunggu ${invite.toName}… Batalkan` : 'Tic-tac-toe';
-  updatePuzzleSeat(atTable && !inMeeting());
-  updateBricksSeat(atTable && !inMeeting());
+  const showPlay = atTable && !inMeeting();
+  $('playMenuBtn').hidden = !showPlay;
+  if (!showPlay && $('tableGamesDialog').open) $('tableGamesDialog').close();
+  $('gameBtn').hidden = !showPlay || Boolean(game) || (Boolean(invite) && invite.from !== session.id);
+  $('gameBtn').querySelector('.game-label').textContent = invite ? `Menunggu ${invite.toName}… Batalkan` : 'Tic-tac-toe';
+  updatePuzzleSeat(showPlay);
+  updateBricksSeat(showPlay);
   $('dropBtn').hidden = !item;
   $('questBtn').hidden = !questCalled || inMeeting();
   const together = us.dock(inMeeting());
   $('held').hidden = !item && !atTable && !together && $('questBtn').hidden;
+  $('guitarTones').hidden = item !== 'guitar';
   $('chords').hidden = item !== 'guitar';
-  $('sipBtn').hidden = item !== 'coffee';
+  $('sipBtn').hidden = item !== 'coffee' && item !== 'water';
+  if (item === 'water') $('sipBtn').textContent = 'Minum air';
+  else if (item === 'coffee') $('sipBtn').textContent = 'Seruput kopi';
   if (item) $('dropBtn').textContent = `Taruh ${ITEMS[item].label}`;
   $('sendBtn').disabled = !socket.connected;
   $('chatInput').placeholder = socket.connected ? 'Tulis pesan…' : 'Menunggu koneksi…';
@@ -1612,7 +1762,7 @@ function openDialog(id) {
   if (!$(id).open) $(id).showModal();
 }
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
-for (const id of ['gameDialog', 'paintDialog', 'vinylDialog', 'peopleDialog', 'voiceDialog', 'hairDialog', 'accessDialog', 'usDialog']) { // puzzle tidak ikut: ketukan meleset saat menggeser keping jangan menutupnya
+for (const id of ['tableGamesDialog', 'gameDialog', 'paintDialog', 'vinylDialog', 'peopleDialog', 'voiceDialog', 'hairDialog', 'accessDialog', 'usDialog']) { // puzzle tidak ikut: ketukan meleset saat menggeser keping jangan menutupnya
   $(id).addEventListener('pointerdown', (e) => {
     if (e.target === $(id) && !(id === 'gameDialog' && mySide())) $(id).close(); // pemain keluar lewat tombol, bukan ketukan meleset
   });
@@ -1822,7 +1972,12 @@ for (let cell = 0; cell < 9; cell++) {
   b.addEventListener('click', () => send('game_move', { cell }));
   $('gameBoard').append(b);
 }
-$('gameBtn').addEventListener('click', () => (invite ? send('game_answer', { accept: false }) : send('game_invite', {})));
+$('playMenuBtn').addEventListener('click', () => openDialog('tableGamesDialog'));
+$('gameBtn').addEventListener('click', () => {
+  $('tableGamesDialog').close();
+  if (invite) send('game_answer', { accept: false });
+  else send('game_invite', {});
+});
 $('inviteYes').addEventListener('click', () => send('game_answer', { accept: true }));
 $('inviteNo').addEventListener('click', () => send('game_answer', { accept: false }));
 $('gameDialog').addEventListener('close', () => mySide() && socket.connected && send('game_leave', {})); // penonton cukup menutup
@@ -1923,8 +2078,8 @@ function renderPuzzle() {
   $('puzzleBack').hidden = !puzzle.active;
   $('puzzlePeek').hidden = done;
   $('puzzleNew').textContent = done ? 'Main lagi' : 'Ganti puzzle';
-  $('puzzleBtn').textContent = puzzleWaiting ? 'Ikut puzzle' : puzzle.active && !done ? 'Lanjut puzzle' : 'Puzzle';
-  $('puzzleBtn').className = puzzleWaiting ? 'act' : 'pill';
+  $('puzzleBtn').querySelector('.game-label').textContent = puzzleWaiting ? 'Ikut puzzle' : puzzle.active && !done ? 'Lanjut puzzle' : 'Puzzle';
+  $('puzzleBtn').classList.toggle('waiting', puzzleWaiting);
   if (puzzleNoteTimer) return;
   const partner = tablePartner();
   $('puzzleStatus').textContent = picking ? ''
@@ -1960,6 +2115,7 @@ function updatePuzzleSeat(seated) {
 }
 
 $('puzzleBtn').addEventListener('click', () => {
+  $('tableGamesDialog').close();
   puzzleWaiting = puzzlePicking = false;
   closeCrop();
   openDialog('puzzleDialog');
@@ -2254,8 +2410,8 @@ function renderBricks() {
   $('bricksBack').hidden = !bricks.active;
   $('bricksNew').textContent = done ? 'Rakit lagi' : 'Ganti';
   $('bricksTitle').textContent = picking ? 'Rakit balok' : bricks.title;
-  $('bricksBtn').textContent = bricksWaiting ? 'Ikut merakit' : bricks.active && !done ? 'Lanjut merakit' : 'Rakit balok';
-  $('bricksBtn').className = bricksWaiting ? 'act' : 'pill';
+  $('bricksBtn').querySelector('.game-label').textContent = bricksWaiting ? 'Ikut merakit' : bricks.active && !done ? 'Lanjut merakit' : 'Rakit balok';
+  $('bricksBtn').classList.toggle('waiting', bricksWaiting);
   if (!picking) renderParts();
   if (bricksNoteTimer) return;
   const partner = tablePartner();
@@ -2322,6 +2478,7 @@ function fillBricksPicker() {
 }
 
 $('bricksBtn').addEventListener('click', () => {
+  $('tableGamesDialog').close();
   bricksWaiting = bricksPicking = false;
   fillBricksPicker();
   openDialog('bricksDialog');
@@ -2939,7 +3096,10 @@ function redrawPaint(strokes) {
   strokes.forEach(drawStroke);
 }
 
-socket.on('draw', drawStroke);
+socket.on('draw', (stroke) => {
+  drawStroke(stroke);
+  if ($('paintDialog').open) brushStroke(stroke.w);
+});
 socket.on('strokes', (strokes, by) => {
   redrawPaint(strokes);
   if (by) toast(`${by} membersihkan papan gambar.`);
@@ -2965,6 +3125,7 @@ function addPoint(e) {
   drawing.last = [x, y];
   drawing.points.push(x, y);
   drawStroke({ k: 'local', ...brush, p: [x, y] });
+  brushStroke(brush.w);
 }
 paint.addEventListener('pointerdown', (e) => {
   if (drawing || e.button) return;
@@ -3028,12 +3189,87 @@ NOTE_COLORS.forEach((hex, i) => {
   $('noteColors').append(b);
 });
 
+let notePhotoBlob = null;
+let notePhotoUrl = null;
+function clearNotePhoto() {
+  notePhotoBlob = null;
+  if (notePhotoUrl) URL.revokeObjectURL(notePhotoUrl);
+  notePhotoUrl = null;
+  $('notePhotoPreview').hidden = true;
+  $('notePhotoImg').removeAttribute('src');
+  $('notePhotoFile').value = '';
+}
+async function compressNotePhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = url;
+    });
+    const maxSide = 720;
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+$('notePhotoBtn').addEventListener('click', () => $('notePhotoFile').click());
+$('notePhotoClear').addEventListener('click', clearNotePhoto);
+$('notePhotoFile').addEventListener('change', async () => {
+  const [file] = $('notePhotoFile').files;
+  $('notePhotoFile').value = '';
+  if (!file) return;
+  try {
+    const blob = await compressNotePhoto(file);
+    if (!blob || blob.size > PUZZLE.photoBytes) {
+      toast('Gambarnya terlalu besar.', 4000);
+      return;
+    }
+    clearNotePhoto();
+    notePhotoBlob = blob;
+    notePhotoUrl = URL.createObjectURL(blob);
+    $('notePhotoImg').src = notePhotoUrl;
+    $('notePhotoPreview').hidden = false;
+  } catch {
+    toast('Gambarnya tidak bisa dibaca.', 4000);
+  }
+});
+
 function renderNotes() {
-  const items = notes.map((n) => {
+  const board = $('notesList');
+  const items = notes.map((n, i) => {
     const li = document.createElement('li');
     li.style.setProperty('--c', n.color);
-    const text = document.createElement('span');
-    text.textContent = n.text;
+    let x = typeof n.x === 'number' ? n.x : (i % 3) * 31 + 3;
+    let y = typeof n.y === 'number' ? n.y : (Math.floor(i / 3) % 3) * 30 + 4;
+    let w = typeof n.w === 'number' ? n.w : 24;
+    li.style.left = `${x}%`;
+    li.style.top = `${y}%`;
+    li.style.width = `${w}%`;
+
+    if (n.photo) {
+      const img = document.createElement('img');
+      img.src = photoUrl(n.photo);
+      img.alt = n.text || `Gambar catatan dari ${n.author}`;
+      img.loading = 'lazy';
+      img.draggable = false;
+      li.append(img);
+    }
+    if (n.text) {
+      const text = document.createElement('span');
+      text.textContent = n.text;
+      li.append(text);
+    }
     const author = document.createElement('small');
     author.textContent = n.author;
     const remove = document.createElement('button');
@@ -3043,7 +3279,70 @@ function renderNotes() {
     confirmTwice(remove, 'Hapus?', () => send('delete_note', { id: n.id }));
     const foot = document.createElement('footer');
     foot.append(author, remove);
-    li.append(text, foot);
+    const resize = document.createElement('span');
+    resize.className = 'note-resize';
+    resize.title = 'Ubah ukuran';
+    resize.setAttribute('aria-hidden', 'true');
+    li.append(foot, resize);
+
+    let drag = null;
+    li.addEventListener('pointerdown', (e) => {
+      if (e.button || e.target.closest('button, .note-resize')) return;
+      li.setPointerCapture(e.pointerId);
+      li.classList.add('dragging');
+      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: x, oy: y, moved: false };
+    });
+    li.addEventListener('pointermove', (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const dx = e.clientX - drag.sx;
+      const dy = e.clientY - drag.sy;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      const bw = Math.max(1, board.clientWidth);
+      const bh = Math.max(1, board.clientHeight);
+      const maxX = Math.max(0, ((bw - li.offsetWidth) / bw) * 100);
+      const maxY = Math.max(0, ((bh - li.offsetHeight) / bh) * 100);
+      x = Math.max(0, Math.min(maxX, drag.ox + (dx / bw) * 100));
+      y = Math.max(0, Math.min(maxY, drag.oy + (dy / bh) * 100));
+      li.style.left = `${x}%`;
+      li.style.top = `${y}%`;
+    });
+    for (const type of ['pointerup', 'pointercancel']) {
+      li.addEventListener(type, (e) => {
+        if (!drag || drag.id !== e.pointerId) return;
+        li.classList.remove('dragging');
+        const moved = drag.moved;
+        drag = null;
+        if (moved && type === 'pointerup') send('move_note', { id: n.id, x, y, w });
+      });
+    }
+
+    let sizing = null;
+    resize.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      e.stopPropagation();
+      resize.setPointerCapture(e.pointerId);
+      li.classList.add('dragging');
+      sizing = { id: e.pointerId, sx: e.clientX, ow: w, changed: false };
+    });
+    resize.addEventListener('pointermove', (e) => {
+      if (!sizing || sizing.id !== e.pointerId) return;
+      const dx = e.clientX - sizing.sx;
+      if (!sizing.changed && Math.abs(dx) < 3) return;
+      sizing.changed = true;
+      const bw = Math.max(1, board.clientWidth);
+      w = Math.max(12, Math.min(60, 100 - x, sizing.ow + (dx / bw) * 100));
+      li.style.width = `${w}%`;
+    });
+    for (const type of ['pointerup', 'pointercancel']) {
+      resize.addEventListener(type, (e) => {
+        if (!sizing || sizing.id !== e.pointerId) return;
+        li.classList.remove('dragging');
+        const changed = sizing.changed;
+        sizing = null;
+        if (changed && type === 'pointerup') send('move_note', { id: n.id, x, y, w });
+      });
+    }
     return li;
   });
   if (!items.length) {
@@ -3052,27 +3351,46 @@ function renderNotes() {
     li.textContent = 'Belum ada catatan. Tempel yang pertama di bawah.';
     items.push(li);
   }
-  $('notesList').replaceChildren(...items);
-  $('notesList').scrollTop = $('notesList').scrollHeight;
+  board.replaceChildren(...items);
 }
 
 function openNotes() {
   keys.clear();
   if (!$('notesDialog').open) $('notesDialog').showModal();
-  $('notesList').scrollTop = $('notesList').scrollHeight;
 }
 $('closeNotes').addEventListener('click', () => $('notesDialog').close());
 $('notesDialog').addEventListener('click', (e) => e.target === $('notesDialog') && $('notesDialog').close());
-$('noteForm').addEventListener('submit', (e) => {
+$('noteForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = $('noteText').value.trim().slice(0, LIMITS.note);
-  if (!text) {
+  if (!text && !notePhotoBlob) {
     $('noteText').focus();
     return;
   }
-  send('add_note', { text, color: noteColor }, (ok) => {
-    if (ok) $('noteText').value = '';
-  });
+  const btn = $('noteSubmitBtn');
+  btn.disabled = true;
+  try {
+    let photo = null;
+    if (notePhotoBlob) {
+      const ticket = await new Promise((done) => { send('note_photo_ticket', {}, (ok, res) => done(ok ? res.ticket : null)); });
+      if (!ticket) return;
+      const res = await fetch(`/photos?ticket=${ticket}`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: notePhotoBlob })
+        .then((r) => r.json()).catch(() => null);
+      if (!res?.ok) {
+        toast(res?.message ?? 'Gambarnya gagal diunggah. Coba lagi.', 4000);
+        return;
+      }
+      photo = res.id;
+    }
+    send('add_note', { text, ...(photo && { photo }), color: noteColor }, (ok) => {
+      if (ok) {
+        $('noteText').value = '';
+        clearNotePhoto();
+      }
+    });
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 /* ---------- Kontrol suasana ---------- */
@@ -3110,6 +3428,23 @@ if (store.get('localStorage', 'ir-clean') === '0') $('cleanBtn').click();
 toggleButton('pingBtn', (on) => store.set('localStorage', 'ir-ping', on ? '1' : '0'));
 if (store.get('localStorage', 'ir-ping') === '0') $('pingBtn').click();
 document.addEventListener('pointerdown', wakeAudio);
+
+setInterval(() => {
+  const self = me();
+  const now = performance.now();
+  if (!session || !self || self.moving || path.length || self.pet || self.idle || now < brewingUntil) return;
+  if (now - lastActiveAt < 30_000) return;
+  lastActiveAt = now;
+  const choices = [
+    { kind: 'sleep_stand' },
+    { kind: 'sleep_sit' },
+    { kind: 'stretch' },
+    { kind: 'snack', variant: ['banana', 'snicker', 'lollipop'][Math.floor(Math.random() * 3)] },
+    { kind: 'phone', variant: ['laugh', 'shock', 'love', 'lewd'][Math.floor(Math.random() * 4)] },
+  ];
+  const pick = choices[Math.floor(Math.random() * choices.length)];
+  if (socket.connected) socket.emit('idle', pick);
+}, 1000);
 document.addEventListener('visibilitychange', () => !document.hidden && wakeAudio());
 
 function setDim(index) {
