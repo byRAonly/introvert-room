@@ -92,7 +92,7 @@ export function spotsNear({ x, y, dir }) {
 
 /* ---------- Alat bantu ---------- */
 
-function rng(seed) {
+export function rng(seed) {
   let s = seed;
   return () => {
     s = (s * 16807) % 2147483647;
@@ -113,21 +113,21 @@ function shade(hex, amt) {
   return shadeCache.get(key);
 }
 
-function box(c, x, y, w, h, r, fill) {
+export function box(c, x, y, w, h, r, fill) {
   c.beginPath();
   c.roundRect(x, y, w, h, r);
   c.fillStyle = fill;
   c.fill();
 }
 
-function oval(c, x, y, rx, ry, fill) {
+export function oval(c, x, y, rx, ry, fill) {
   c.beginPath();
   c.ellipse(x, y, rx, ry, 0, 0, TAU);
   c.fillStyle = fill;
   c.fill();
 }
 
-function glow(c, x, y, r, rgb, alpha) {
+export function glow(c, x, y, r, rgb, alpha) {
   const g = c.createRadialGradient(x, y, 0, x, y, r);
   g.addColorStop(0, `rgba(${rgb},${alpha})`);
   g.addColorStop(0.45, `rgba(${rgb},${alpha * 0.38})`);
@@ -151,14 +151,14 @@ function drawIcon(c, name, x, y, size, color) {
 
 /* ---------- Lapisan statis (dirender sekali per ukuran layar) ---------- */
 
-const SKIES = {
+export const SKIES = {
   night: { sky: ['#141a38', '#2c3160', '#5a4770'], far: '#2b2f58', near: '#1c2044', lit: 1 },
   dawn: { sky: ['#4a5a8c', '#c98f98', '#f3c08e'], far: '#7d7396', near: '#4c4a70', lit: 0.45 },
   day: { sky: ['#7ea6c8', '#a9c6d8', '#d5e0e0'], far: '#8ea5b8', near: '#64809a', lit: 0 },
   dusk: { sky: ['#3d3a72', '#b0607c', '#f09a63'], far: '#5d4776', near: '#33284f', lit: 0.75 },
 };
 
-function drawCity(c, { sky, far, near, lit }) {
+export function drawCity(c, { sky, far, near, lit }) {
   const { x, y, w, h } = WINDOW;
   const gradient = c.createLinearGradient(0, y, 0, y + h);
   sky.forEach((color, i) => gradient.addColorStop([0, 0.6, 1][i], color));
@@ -372,7 +372,7 @@ function drawStatic(c) {
 
 /* ---------- Perabot dinamis ---------- */
 
-function drawPlant(c, x, y, size, t, phase) {
+export function drawPlant(c, x, y, size, t, phase) {
   oval(c, x, y, 32 * size, 9 * size, 'rgba(0,0,0,.3)');
   c.save();
   c.translate(x, y);
@@ -1404,7 +1404,7 @@ export function drawAvatar(c, p, t) {
 
 /* ---------- Label di atas kepala ---------- */
 
-function wrap(c, text, maxWidth, maxLines) {
+export function wrap(c, text, maxWidth, maxLines) {
   const lines = [];
   let line = '';
   const push = () => {
@@ -1448,7 +1448,7 @@ function drawHint(c, h, k, min, max) {
   c.restore();
 }
 
-function drawLabels(c, p, look, now, k, away, tag) {
+export function drawLabels(c, p, look, now, k, away, tag) {
   c.save();
   c.font = `700 14px ${FONT}`;
   const w = c.measureText(p.name).width + 20;
