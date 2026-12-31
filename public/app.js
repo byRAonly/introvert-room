@@ -2,6 +2,7 @@ import {
   CHORDS, COLORS, EMOTES, GENDERS, H, HAIRS, ITEMS, ITEM_MS, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_SPOTS, PLAYER_SPOT, PUZZLE, REACTIONS, SEATS, SIP_MS, TRACKS, VOTE_MIN_PLAYERS, VR_MS, W, findPath, hairFor, isBlocked,
 } from './world.js';
 import { GUIDE, createScene, drawAvatar, hotspotAt, personAt, setGifts, spotsNear } from './scene.js';
+import { createMeetingScene } from './scene-meeting.js';
 import { leash } from './us-data.js';
 import { createUs } from './us.js';
 import { createPad } from './gamepad.js';
@@ -451,7 +452,7 @@ function applyState(state, silent = false) {
       }
     }
     p.mate = data.mate;
-    Object.assign(p, { hair: data.hair, voice: data.voice, channel: data.channel, sharing: data.sharing });
+    Object.assign(p, { hair: data.hair, voice: data.voice, channel: data.channel, sharing: data.sharing, meetingSeat: data.meetingSeat });
     if (p.item !== data.item) {
       p.itemMove = { item: data.item ?? p.item, taking: Boolean(data.item), at: performance.now() };
     }
@@ -506,8 +507,8 @@ socket.on('chat', (message) => {
     p.typingUntil = 0;
   }
   logMessage(message);
-  // Gelembung chat tertutup tampilan meeting
-  if (!$('meeting').hidden && $('logPanel').hidden && message.id !== session?.id) toast(`${message.name}: ${message.text}`, 4000);
+  // Selama ada yang berbagi layar di meeting, gelembung chatnya tidak digambar
+  if (!$('meeting').hidden && !$('stage').hidden && $('logPanel').hidden && message.id !== session?.id) toast(`${message.name}: ${message.text}`, 4000);
   if (message.id !== session?.id && (document.hidden || !document.hasFocus())) {
     setMissed(missed + 1);
     if ($('pingBtn').getAttribute('aria-pressed') === 'true') ping();
@@ -815,36 +816,48 @@ function renderVoice() {
   renderMeeting();
 }
 
+const meetingRoom = createMeetingScene($('meetingRoom'));
+let meetingSince = 0; // kapan tampilan meeting dibuka
+let stageBig = false; // kamera mendekat sampai TV memenuhi layar
+
+function renderStageBig() {
+  $('stageBig').hidden = meetingRoom.tall || $('stageFull').hidden; // di HP tegak TV sudah selebar layar
+  $('stageBig').innerHTML = iconSvg(stageBig ? 'zoomOut' : 'zoomIn');
+  $('stageBig').title = stageBig ? 'Kembali ke ruangan' : 'Perbesar TV';
+  $('stageBig').setAttribute('aria-label', $('stageBig').title);
+}
+
 function renderMeeting() {
   const open = inMeeting();
   if (open && $('meeting').hidden) {
     keys.clear();
     stopMoving();
+    meetingSince = performance.now();
   }
   $('meeting').hidden = !open;
   $('voiceList').hidden = open || ![...players.values()].some((p) => p.voice);
   const sharer = [...players.values()].find((p) => p.sharing);
   const mine = sharer?.id === session?.id;
+  if (open && sharer && $('stage').hidden) stageBig = meetingRoom.tiny; // di HP yang direbahkan, TV-nya langsung memenuhi layar
   $('stage').hidden = !sharer;
   if (!sharer) return;
   $('stageTitle').textContent = mine ? (screen.isPhoto ? 'Fotomu' : 'Layarmu') : `Dibagikan ${sharer.name}`;
   const hide = mine && !screen.isPhoto; // layar sendiri akan terlihat berulang tanpa ujung
   $('screenVideo').hidden = hide;
   $('stageFull').hidden = hide;
+  renderStageBig();
   $('stageNote').hidden = !hide;
   $('stageNote').textContent = 'Kamu sedang berbagi layar. Peserta meeting lain bisa melihatnya.';
 }
 
 /* Daftar orang di voice, terlihat juga oleh yang belum bergabung */
 const voiceRows = new Map(); // id -> { els, speaking }
-const meetingTiles = new Map(); // id -> konteks canvas avatarnya
 function renderVoiceList() {
   const members = [...players.values()].filter((p) => p.voice);
   $('voiceCount').textContent = members.length;
   const meeting = members.filter((p) => p.channel === 'meeting');
   $('meetingCount').textContent = inMeeting() ? '' : meeting.length || ''; // ajakan bagi yang di luar
   voiceRows.clear();
-  meetingTiles.clear();
   const mutedMark = (p) => {
     const off = document.createElement('span');
     off.className = 'off';
@@ -870,18 +883,6 @@ function renderVoiceList() {
     voiceRows.set(p.id, { els: [li], speaking: false });
     return li;
   };
-  const tile = (p) => {
-    const li = document.createElement('li');
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 240;
-    const name = document.createElement('span');
-    name.className = 'who';
-    name.textContent = p.id === session?.id ? `${p.name} (kamu)` : p.name;
-    li.append(canvas, name, mutedMark(p));
-    voiceRows.get(p.id).els.push(li);
-    meetingTiles.set(p.id, canvas.getContext('2d'));
-    return li;
-  };
   for (const list of document.querySelectorAll('[data-members]')) {
     list.replaceChildren(...members.filter((p) => p.channel === list.dataset.members).map(row));
   }
@@ -892,11 +893,14 @@ function renderVoiceList() {
     voiceRows.get(p.id).els.push(face);
     return face;
   }), members.length > shown.length ? `+${members.length - shown.length}` : '');
-  $('meetingPeople').replaceChildren(...meeting.map(tile));
+  $('meetingPeople').replaceChildren(...meeting.map((p) => {
+    const li = document.createElement('li');
+    li.append(p.id === session?.id ? `${p.name} (kamu)` : p.name, mutedMark(p));
+    return li;
+  }));
   renderMeeting();
 }
 
-/** Peserta meeting digambar setengah badan, dengan gerak mulut yang sama seperti di ruangan. */
 const us = createUs({
   $, socket, send, toast, openDialog, confirmTwice, players, me, others, goTo, stand: standUp, scene, log: (text) => addLog(null, text),
   updateDock: () => session && updateDock(), isHost: () => isHost, device: () => device,
@@ -908,17 +912,27 @@ const us = createUs({
   },
 });
 
-function drawMeeting(now) {
-  if ($('meeting').hidden) return;
-  for (const [id, c] of meetingTiles) {
-    const p = players.get(id);
-    if (!p) continue;
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.clearRect(0, 0, 240, 240);
-    c.setTransform(2.6, 0, 0, 2.6, 120, 262);
-    drawAvatar(c, { ...p, channel: null, vrMove: null, seat: null, item: null, dir: 'down', walk: 0, stride: 0, moving: false, petting: false, itemMoving: false, arms: p.tileArms ??= {} }, now / 1000);
-  }
+/** Letakkan elemen di atas benda yang digambar di kanvas. */
+function pin(el, rect) {
+  const at = rect ? ['left', 'top', 'width', 'height'].map((key) => `${rect[key].toFixed(1)}px`) : [];
+  if (el.dataset.at === String(at)) return;
+  el.dataset.at = at;
+  [el.style.left, el.style.top, el.style.width, el.style.height] = at;
 }
+
+function drawMeeting(dt, now, sky) {
+  if ($('meeting').hidden) return;
+  const sharing = !$('stage').hidden;
+  const big = sharing && stageBig && !$('stageBig').hidden;
+  meetingRoom.render({
+    people: [...players.values()].filter(atMeeting), selfId: session?.id, notes, sky, dimTarget: DIM_LEVELS[dimIndex].value, sharing, big,
+  }, dt, now);
+  if (sharing) pin($('stage'), meetingRoom.tvRect());
+  const board = big ? null : meetingRoom.boardRect();
+  $('meetingNotes').hidden = !board;
+  pin($('meetingNotes'), board);
+}
+
 function markSpeaker(p) {
   const row = voiceRows.get(p.id);
   if (!row || row.speaking === p.speaking) return;
@@ -954,6 +968,12 @@ for (const b of document.querySelectorAll('.channel')) {
   b.addEventListener('click', () => enterVoice(b.dataset.channel));
 }
 $('shareBtn').addEventListener('click', () => (screen.active ? stopShare() : startShare()));
+$('stageBig').addEventListener('click', () => {
+  stageBig = !stageBig;
+  renderStageBig();
+});
+$('screenVideo').addEventListener('click', () => !$('stageBig').hidden && $('stageBig').click());
+$('meetingNotes').addEventListener('click', () => openNotes());
 $('stageFull').addEventListener('click', () => {
   const video = $('screenVideo');
   if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
@@ -3079,11 +3099,16 @@ function measure() {
   scene.view.bottomInset = $('hud').hidden ? 0 : dock;
   document.documentElement.style.setProperty('--dock-h', `${Math.round(dock)}px`);
   scene.resize(window.innerWidth, h);
+  const top = $('hud').hidden ? 0 : document.querySelector('.top').getBoundingClientRect().bottom - $('app').getBoundingClientRect().top;
+  meetingRoom.resize(window.innerWidth, h, Math.round(top), Math.round(dock));
+  renderStageBig();
 }
 window.addEventListener('resize', measure);
 window.visualViewport?.addEventListener('resize', measure);
 window.visualViewport?.addEventListener('scroll', measure);
-new ResizeObserver(measure).observe($('dock'));
+const bars = new ResizeObserver(measure);
+bars.observe($('dock'));
+bars.observe(document.querySelector('.top'));
 measure();
 updateDock();
 renderNotes();
@@ -3114,8 +3139,6 @@ function frame(now) {
     if (p.emote && now > p.emote.until) p.emote = null;
   }
 
-  drawMeeting(now);
-
   // Di meja, kamera berpusat di tengah supaya kedua kursi terlihat di layar HP.
   let focus = { x: W / 2, y: H };
   if (self) focus = self.seat ? { x: SEATS[self.seat].kind === 'chair' ? W / 2 : self.x, y: self.y, seated: true } : { x: self.x, y: self.y };
@@ -3124,6 +3147,8 @@ function frame(now) {
   if (saga?.covers || $('roofDialog').open) return; // ruang tamunya sedang tertutup dunia 3D
   const sky = outside();
   setRainLevel(sky.rain);
+  drawMeeting(dt, now, sky);
+  if (!$('meeting').hidden && now - meetingSince > 1500) return; // ruang Utama sudah tertutup sepenuhnya
   scene.render({
     sky,
     paint,

@@ -1,6 +1,6 @@
 # Introvert Room
 
-Ruang virtual 2D malam hujan. Tiap host membuat ruangannya sendiri, masing-masing untuk maksimal 10 orang. Di dalamnya ada ruang Utama dan ruang Meeting. Batasnya bisa diubah lewat `MAX_PLAYERS` di `public/world.js` (tambahkan juga titik di `SPAWNS`).
+Ruang virtual 2D malam hujan. Tiap host membuat ruangannya sendiri, masing-masing untuk maksimal 10 orang. Di dalamnya ada ruang Utama dan ruang Meeting. Batasnya bisa diubah lewat `MAX_PLAYERS` di `public/world.js` (tambahkan juga titik di `SPAWNS`, dan kursi meeting di `public/scene-meeting.js`).
 
 ## Jalankan di komputer sendiri
 
@@ -57,7 +57,8 @@ Yang perlu diketahui:
 | Ganti gaya rambut | Tombol Gaya | Ikon gunting |
 | Pindah ruangan | Tombol Meeting / Utama di kiri atas; Meeting langsung memakai voice | Sama |
 | Voice chat di ruang utama | Tombol Voice untuk mendengar, lalu Bicara untuk menyalakan mikrofon | Sama |
-| Share layar | Tombol Share layar di ruang meeting | Android: Bagikan foto, karena browsernya belum bisa share layar |
+| Share layar | Tombol Share layar di ruang meeting; tampil di TV. Klik TV untuk memperbesar | Android: Bagikan foto, karena browsernya belum bisa share layar |
+| Papan catatan di ruang meeting | Klik papan di kanan TV (isinya sama dengan papan di ruang Utama) | HP tegak: buka dari ruang Utama |
 
 Klik kucing: avatar berjalan mendekat, lalu mengelusnya. Elus 5 kali beruntun (boleh bergantian) supaya ia berguling. Efek suara (dengkur dan gitar) bisa dimatikan lewat tombol suara. Tombol `?` menunjukkan semua benda yang bisa diklik.
 
@@ -133,6 +134,7 @@ public/saga/ui.js      Kendali, tulisan di layar, menu
 public/rtc.js          Sambungan WebRTC antar browser
 public/voice.js        Voice chat
 public/denoise.js      Peredam bising RNNoise
+public/scene-meeting.js Ruang meeting: meja, kursi, TV, papan catatan
 public/screen.js       Share layar & foto di ruang meeting
 public/weather.js      Jam & cuaca di luar jendela
 public/icons.js        Ikon tombol & emote
