@@ -3,6 +3,7 @@ import {
 } from './world.js';
 import { GUIDE, createScene, drawAvatar, hotspotAt, personAt, setGifts, spotsNear } from './scene.js';
 import { createMeetingScene } from './scene-meeting.js';
+import { createMeetingWalk } from './meeting-walk.js';
 import { leash } from './us-data.js';
 import { createUs } from './us.js';
 import { createPad } from './gamepad.js';
@@ -426,6 +427,7 @@ function applyState(state, silent = false) {
     const p = players.get(data.id);
     if (!p) {
       players.set(data.id, { ...data, tx: data.x, ty: data.y, walk: 0, moving: false });
+      stroll.apply(players.get(data.id), data, data.id === session.id);
       if (!silent) {
         addLog(null, `${data.name} masuk ruangan.`);
         toast(`${data.name} datang`);
@@ -452,7 +454,8 @@ function applyState(state, silent = false) {
       }
     }
     p.mate = data.mate;
-    Object.assign(p, { hair: data.hair, voice: data.voice, channel: data.channel, sharing: data.sharing, meetingSeat: data.meetingSeat });
+    Object.assign(p, { hair: data.hair, voice: data.voice, channel: data.channel, sharing: data.sharing });
+    stroll.apply(p, data, isMe);
     if (p.item !== data.item) {
       p.itemMove = { item: data.item ?? p.item, taking: Boolean(data.item), at: performance.now() };
     }
@@ -482,6 +485,11 @@ function applyState(state, silent = false) {
 }
 
 socket.on('state', (state) => session && applyState(state));
+
+socket.on('meeting_move', ({ id, ...at }) => {
+  const p = players.get(id);
+  if (p) stroll.moved(p, at);
+});
 
 socket.on('move', ({ id, x, y, dir }) => {
   const p = players.get(id);
@@ -816,7 +824,7 @@ function renderVoice() {
   renderMeeting();
 }
 
-const meetingRoom = createMeetingScene($('meetingRoom'));
+const meetingRoom = createMeetingScene($('meetingRoom'), $('meetingFront'));
 let meetingSince = 0; // kapan tampilan meeting dibuka
 let stageBig = false; // kamera mendekat sampai TV memenuhi layar
 
@@ -833,6 +841,11 @@ function renderMeeting() {
     keys.clear();
     stopMoving();
     meetingSince = performance.now();
+    stroll.stop();
+    if (!store.get('localStorage', 'ir-stroll')) {
+      store.set('localStorage', 'ir-stroll', '1');
+      toast(`${TOUCH ? 'Tap' : 'Klik'} lantai untuk berjalan, kursi kosong untuk duduk.`, 5000);
+    }
   }
   $('meeting').hidden = !open;
   $('voiceList').hidden = open || ![...players.values()].some((p) => p.voice);
@@ -912,6 +925,8 @@ const us = createUs({
   },
 });
 
+const meetingBig = () => !$('stage').hidden && stageBig && !$('stageBig').hidden;
+
 /** Letakkan elemen di atas benda yang digambar di kanvas. */
 function pin(el, rect) {
   const at = rect ? ['left', 'top', 'width', 'height'].map((key) => `${rect[key].toFixed(1)}px`) : [];
@@ -923,7 +938,9 @@ function pin(el, rect) {
 function drawMeeting(dt, now, sky) {
   if ($('meeting').hidden) return;
   const sharing = !$('stage').hidden;
-  const big = sharing && stageBig && !$('stageBig').hidden;
+  const big = meetingBig();
+  const { x, y } = big ? { x: 0, y: 0 } : heading();
+  stroll.update(x, y, dt, now);
   meetingRoom.render({
     people: [...players.values()].filter(atMeeting), selfId: session?.id, notes, sky, dimTarget: DIM_LEVELS[dimIndex].value, sharing, big,
   }, dt, now);
@@ -974,6 +991,16 @@ $('stageBig').addEventListener('click', () => {
 });
 $('screenVideo').addEventListener('click', () => !$('stageBig').hidden && $('stageBig').click());
 $('meetingNotes').addEventListener('click', () => openNotes());
+let meetingTyping = false; // seperti `wasTyping`: tap pertama saat mengetik hanya menutup keyboard
+$('meetingRoom').addEventListener('pointerdown', () => { meetingTyping = document.activeElement === $('chatInput'); });
+$('meetingRoom').addEventListener('click', (e) => {
+  if (!session || meetingBig()) return;
+  document.activeElement?.blur();
+  if (meetingTyping && !me()?.stroll) return;
+  const spot = meetingRoom.pick(e.offsetX, e.offsetY);
+  if (spot?.seat !== undefined) stroll.sitAt(spot.seat);
+  else if (spot) stroll.walkTo(spot);
+});
 $('stageFull').addEventListener('click', () => {
   const video = $('screenVideo');
   if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
@@ -1158,11 +1185,21 @@ const facing = (dx, dy, current) => {
   return dy < 0 ? 'up' : 'down';
 };
 
+/** Jalan di ruang meeting; perubahan posisinya dikirim terpisah dari ruang Utama. */
+const stroll = createMeetingWalk({
+  me, send, toast, facing, speed: SPEED, every: SEND_EVERY,
+  people: () => [...players.values()].filter(atMeeting),
+  emit: (event, data) => socket.connected && socket.emit(event, data),
+});
+const heading = () => ({
+  x: (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) + padMove.x,
+  y: (keys.has('down') ? 1 : 0) - (keys.has('up') ? 1 : 0) + padMove.y,
+});
+
 function updateMe(p, dt, now) {
   p.moving = false;
   if (seatRequest === 'sit') return;
-  const kx = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) + padMove.x;
-  const ky = (keys.has('down') ? 1 : 0) - (keys.has('up') ? 1 : 0) + padMove.y;
+  const { x: kx, y: ky } = $('meeting').hidden ? heading() : { x: 0, y: 0 }; // di meeting, tombolnya menggerakkan `stroll`
 
   if (p.touch && p.touch.kind !== 'lean') {
     if (!kx && !ky && !path.length) { // diam: ikut ditarik, atau tetap berpelukan
@@ -1249,12 +1286,14 @@ window.addEventListener('keydown', (e) => {
   if (saga?.isOpen && !e.target.matches?.('input, textarea') && saga.key(e)) return setDevice('keys');
   if (e.code === 'Escape' && e.target === $('chatInput')) e.target.blur(); // kembali ke WASD
   if (!session || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (!$('meeting').hidden && e.code !== 'Enter') return; // ruangannya sedang tidak terlihat
+  const meeting = !$('meeting').hidden;
+  if (meeting && meetingBig() && e.code !== 'Enter') return; // orang-orangnya sedang tidak terlihat
   if (keyDir(e)) {
     e.preventDefault();
     keys.add(keyDir(e));
   } else if (e.code === 'KeyE' && !e.repeat) {
-    if (me()?.seat) standUp();
+    if (meeting) stroll.toggle();
+    else if (me()?.seat) standUp();
     else goNearestSeat();
   } else if (e.code === 'Enter' && e.target === document.body) {
     e.preventDefault();
@@ -2861,7 +2900,11 @@ function readPad(now) {
       } else if (dialog !== $('usDialog') || !us.back()) dialog?.close();
       return;
     }
-    browseButtons(inSaga ? saga.root() : dialog ?? document.body, nudge);
+    if (place === 'meeting' && !meetingBig()) { // analog untuk jalan, D-pad untuk memilih tombol
+      if (!cross) Object.assign(padMove, move);
+      if (pressed.x) stroll.toggle();
+    }
+    browseButtons(inSaga ? saga.root() : dialog ?? document.body, place === 'meeting' && !cross ? null : nudge);
     if (pressed.a && now - padSince > 250) document.activeElement?.click();
   }
   steerQuest();

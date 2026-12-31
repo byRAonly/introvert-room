@@ -151,14 +151,12 @@ export const LIMITS = { name: 16, password: 64, chat: 240, note: 120, notes: 20,
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-export function clampToFloor(x, y) {
-  return { x: clamp(x, FLOOR.left, FLOOR.right), y: clamp(y, FLOOR.top, FLOOR.bottom) };
-}
+const clampTo = (floor, x, y) => ({ x: clamp(x, floor.left, floor.right), y: clamp(y, floor.top, floor.bottom) });
+const blockedIn = (floor, obstacles, x, y) => x < floor.left || x > floor.right || y < floor.top || y > floor.bottom
+  || obstacles.some((o) => x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h);
 
-export function isBlocked(x, y) {
-  if (x < FLOOR.left || x > FLOOR.right || y < FLOOR.top || y > FLOOR.bottom) return true;
-  return OBSTACLES.some((o) => x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h);
-}
+export const clampToFloor = (x, y) => clampTo(FLOOR, x, y);
+export const isBlocked = (x, y) => blockedIn(FLOOR, OBSTACLES, x, y);
 
 /** Tempat berdiri untuk mengelus, per tempat tidur kucing; handX,handY = titik yang disentuh tangan. */
 export const PET_SPOTS = CAT_SPOTS.map(({ x, y }) => [
@@ -174,74 +172,108 @@ const CELL = 20;
 const COLS = W / CELL;
 const ROWS = H / CELL;
 const center = (i) => ({ x: ((i % COLS) + 0.5) * CELL, y: (Math.floor(i / COLS) + 0.5) * CELL });
-const FREE = Array.from({ length: COLS * ROWS }, (_, i) => {
-  const c = center(i);
-  return !isBlocked(c.x, c.y);
-});
 
-function nearestFreeCell(x, y) {
-  let best = -1;
-  let bestDist = Infinity;
-  for (let i = 0; i < FREE.length; i++) {
-    if (!FREE[i]) continue;
+/** Pencari jalur untuk satu ruangan. */
+function createPathfinder(floor, blocked) {
+  const FREE = Array.from({ length: COLS * ROWS }, (_, i) => {
     const c = center(i);
-    const d = (c.x - x) ** 2 + (c.y - y) ** 2;
-    if (d < bestDist) {
-      bestDist = d;
-      best = i;
+    return !blocked(c.x, c.y);
+  });
+
+  function nearestFreeCell(x, y) {
+    let best = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < FREE.length; i++) {
+      if (!FREE[i]) continue;
+      const c = center(i);
+      const d = (c.x - x) ** 2 + (c.y - y) ** 2;
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
     }
+    return best;
   }
-  return best;
-}
 
-function lineIsClear(a, b) {
-  const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 5);
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    if (isBlocked(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false;
-  }
-  return true;
-}
-
-/** Mengembalikan daftar titik yang harus dilalui dari `from` ke dekat `to`. */
-export function findPath(from, to) {
-  let goal = clampToFloor(to.x, to.y);
-  const goalCell = nearestFreeCell(goal.x, goal.y);
-  if (isBlocked(goal.x, goal.y)) goal = center(goalCell);
-  if (lineIsClear(from, goal)) return [goal];
-
-  const startCell = nearestFreeCell(from.x, from.y);
-  const prev = new Int32Array(FREE.length).fill(-1);
-  prev[startCell] = startCell;
-  const queue = [startCell];
-  for (let q = 0; q < queue.length && prev[goalCell] === -1; q++) {
-    const cur = queue[q];
-    const cx = cur % COLS;
-    const cy = Math.floor(cur / COLS);
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const nx = cx + dx;
-      const ny = cy + dy;
-      if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue;
-      const next = ny * COLS + nx;
-      if (!FREE[next] || prev[next] !== -1) continue;
-      if (dx && dy && (!FREE[cy * COLS + nx] || !FREE[ny * COLS + cx])) continue; // jangan potong sudut
-      prev[next] = cur;
-      queue.push(next);
+  function lineIsClear(a, b) {
+    const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 5);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (blocked(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false;
     }
+    return true;
   }
-  if (prev[goalCell] === -1) return [];
 
-  const cells = [];
-  for (let c = goalCell; c !== startCell; c = prev[c]) cells.push(center(c));
-  const points = [from, center(startCell), ...cells.reverse(), goal];
+  /** Mengembalikan daftar titik yang harus dilalui dari `from` ke dekat `to`. */
+  function findPath(from, to) {
+    let goal = clampTo(floor, to.x, to.y);
+    const goalCell = nearestFreeCell(goal.x, goal.y);
+    if (blocked(goal.x, goal.y)) goal = center(goalCell);
+    if (lineIsClear(from, goal)) return [goal];
 
-  const path = [];
-  let i = 0;
-  while (i < points.length - 1) {
-    let j = points.length - 1;
-    while (j > i + 1 && !lineIsClear(points[i], points[j])) j--;
-    path.push(points[j]);
-    i = j;
+    const startCell = nearestFreeCell(from.x, from.y);
+    const prev = new Int32Array(FREE.length).fill(-1);
+    prev[startCell] = startCell;
+    const queue = [startCell];
+    for (let q = 0; q < queue.length && prev[goalCell] === -1; q++) {
+      const cur = queue[q];
+      const cx = cur % COLS;
+      const cy = Math.floor(cur / COLS);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue;
+        const next = ny * COLS + nx;
+        if (!FREE[next] || prev[next] !== -1) continue;
+        if (dx && dy && (!FREE[cy * COLS + nx] || !FREE[ny * COLS + cx])) continue; // jangan potong sudut
+        prev[next] = cur;
+        queue.push(next);
+      }
+    }
+    if (prev[goalCell] === -1) return [];
+
+    const cells = [];
+    for (let c = goalCell; c !== startCell; c = prev[c]) cells.push(center(c));
+    const points = [from, center(startCell), ...cells.reverse(), goal];
+
+    const path = [];
+    let i = 0;
+    while (i < points.length - 1) {
+      let j = points.length - 1;
+      while (j > i + 1 && !lineIsClear(points[i], points[j])) j--;
+      path.push(points[j]);
+      i = j;
+    }
+    return path;
   }
-  return path;
+
+  return findPath;
 }
+
+export const findPath = createPathfinder(FLOOR, isBlocked);
+
+/* ---------- Ruang meeting ---------- */
+
+// Koordinat jalan di ruang meeting, sama untuk semua perangkat. Tata letak HP di scene-meeting.js menggambarnya dengan
+// menarik atau merapatkan ruangan di titik-titik `xs` dan `ys`, jadi tepi rintangan di bawah harus ada di sana.
+export const MEETING = {
+  floor: { left: 60, right: 1340, top: 380, bottom: 738 },
+  obstacles: [
+    { x: 300, y: 446, w: 800, h: 262 }, // meja dengan kursi di belakang dan depannya
+    { x: 225, y: 545, w: 950, h: 65 }, // kursi di kedua ujung meja
+    { x: 60, y: 380, w: 100, h: 50 }, // tanaman
+    { x: 1240, y: 380, w: 100, h: 50 },
+  ],
+  xs: [60, 160, 225, 300, 1100, 1175, 1240, 1340],
+  ys: [380, 430, 446, 545, 610, 708, 738],
+};
+/** Titik di lantai untuk duduk/berdiri. Diisi berurutan, letak kursinya di scene-meeting.js; jumlahnya harus >= MAX_PLAYERS. */
+export const MEETING_SEATS = [
+  { exitX: 618, exitY: 438 }, { exitX: 782, exitY: 438 }, { exitX: 455, exitY: 438 }, { exitX: 945, exitY: 438 },
+  { exitX: 212, exitY: 586 }, { exitX: 1188, exitY: 586 },
+  { exitX: 620, exitY: 718 }, { exitX: 780, exitY: 718 }, { exitX: 460, exitY: 718 }, { exitX: 940, exitY: 718 },
+];
+
+export const clampToMeeting = (x, y) => clampTo(MEETING.floor, x, y);
+export const isMeetingBlocked = (x, y) => blockedIn(MEETING.floor, MEETING.obstacles, x, y);
+export const findMeetingPath = createPathfinder(MEETING.floor, isMeetingBlocked);

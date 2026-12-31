@@ -1,4 +1,5 @@
 // Ruang meeting: meja panjang, TV untuk layar yang dibagikan, dan papan catatan. Murni Canvas 2D, seperti scene.js.
+import { MEETING } from './world.js';
 import { SKIES, box, drawAvatar, drawCity, drawLabels, drawPlant, glow, oval, rng, wrap } from './scene.js';
 
 const FONT = 'ui-rounded, "Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
@@ -7,11 +8,14 @@ const CITY = { x: 370, y: 40, w: 660, h: 200 }; // sama dengan WINDOW di scene.j
 
 /*
  * Tiga tata letak: layar lebar, HP direbahkan (lebih renggang supaya namanya terbaca), dan HP tegak. `view` = bagian yang harus selalu terlihat, `tv` = area gambarnya.
- * Kursi diisi berurutan menurut `meetingSeat` dari server, jadi jumlahnya harus >= MAX_PLAYERS.
+ * Urutan dan baris kursinya sama dengan MEETING_SEATS di world.js. `xs` dan `ys` = letak titik-titik MEETING.xs dan
+ * MEETING.ys di tata letak ini; orang yang berjalan ikut ditarik atau dirapatkan, jadi posisinya cocok di semua layar.
  * row: 'far' menghadap kita, 'side' di ujung meja, 'near' membelakangi kita.
  */
 const WIDE = {
-  view: { x: 40, y: 44, w: 1320, h: 680 },
+  view: { x: 40, y: 44, w: 1320, h: 700 },
+  xs: MEETING.xs,
+  ys: MEETING.ys,
   tv: { x: 455, y: 56, w: 490, h: 276 },
   wall: 352,
   rug: { x: 190, y: 424, w: 1020, h: 316 },
@@ -28,7 +32,8 @@ const WIDE = {
 };
 const LOW = {
   ...WIDE,
-  view: { x: -200, y: 44, w: 1800, h: 680 },
+  view: { x: -200, y: 44, w: 1800, h: 700 },
+  xs: [-190, -90, 23, 110, 1290, 1377, 1490, 1590],
   rug: { x: -100, y: 424, w: 1600, h: 316 },
   table: { x: 130, y: 478, w: 1140, h: 130 },
   window: { x: -60, y: 82, w: 400, h: 176 },
@@ -42,22 +47,32 @@ const LOW = {
   ],
 };
 const TALL = {
-  view: { x: 10, y: 0, w: 680, h: 960 },
-  tv: { x: 32, y: 16, w: 636, h: 358 },
-  wall: 410,
-  rug: { x: 14, y: 520, w: 672, h: 420 },
-  table: { x: 150, y: 590, w: 400, h: 240 },
+  view: { x: 0, y: 0, w: 760, h: 1000 },
+  xs: [36, 52, 76, 165, 595, 684, 708, 724],
+  ys: [488, 570, 592, 720, 786, 950, 985],
+  tv: { x: 28, y: 16, w: 704, h: 396 },
+  wall: 450,
+  rug: { x: 14, y: 560, w: 732, h: 420 },
+  table: { x: 178, y: 630, w: 404, h: 220 },
   window: null,
   board: null,
   plants: [],
-  gap: 180,
+  gap: 200,
+  // Kursinya rapat: nama yang `high` digambar lebih tinggi supaya tidak bertabrakan dengan tetangganya
   seats: [
-    { row: 'far', x: 350, y: 616 }, { row: 'far', x: 190, y: 616 }, { row: 'far', x: 510, y: 616 },
-    { row: 'side', x: 82, y: 690, dir: 'right' }, { row: 'side', x: 618, y: 690, dir: 'left' },
-    { row: 'side', x: 82, y: 836, dir: 'right' }, { row: 'side', x: 618, y: 836, dir: 'left' },
-    { row: 'near', x: 350, y: 912 }, { row: 'near', x: 190, y: 912 }, { row: 'near', x: 510, y: 912 },
+    { row: 'far', x: 328, y: 656 }, { row: 'far', x: 432, y: 656, high: true }, { row: 'far', x: 224, y: 656, high: true }, { row: 'far', x: 536, y: 656 },
+    { row: 'side', x: 120, y: 762, dir: 'right' }, { row: 'side', x: 640, y: 762, dir: 'left' },
+    { row: 'near', x: 328, y: 932 }, { row: 'near', x: 432, y: 932, high: true }, { row: 'near', x: 224, y: 932, high: true }, { row: 'near', x: 536, y: 932 },
   ],
 };
+
+/** Nilai `v` di antara titik-titik `from` dipindahkan ke tempat yang sama di antara titik-titik `to`. */
+function remap(v, from, to) {
+  let i = 1;
+  while (i < from.length - 1 && v > from[i]) i++;
+  const f = (v - from[i - 1]) / (from[i] - from[i - 1]);
+  return to[i - 1] + (to[i] - to[i - 1]) * Math.max(0, Math.min(1, f));
+}
 
 /** Dinding, lantai, karpet, dan perabot yang diam; mengisi seluruh area `x0,y0` sampai `x1,y1`. */
 function drawStatic(c, room, x0, y0, x1, y1) {
@@ -238,13 +253,15 @@ function fitName(c, name, max) {
 
 const ease = (dt, speed) => 1 - Math.exp(-speed * dt);
 
-export function createMeetingScene(canvas) {
+/** `canvas` = ruangan dan TV; `front` = orang dan perabotnya, transparan, digambar di atas video yang dibagikan. */
+export function createMeetingScene(canvas, front) {
   const c = canvas.getContext('2d', { alpha: false });
+  const f = front.getContext('2d');
   const base = document.createElement('canvas');
   const size = { w: 0, h: 0, full: 0, dpr: 1, top: 0, bottom: 0 };
   const drops = Array.from({ length: 45 }, () => ({ x: Math.random(), y: Math.random(), v: 0.9 + Math.random() * 0.8 }));
   const cities = {};
-  const joined = new Map(); // id -> kapan ia muncul di kursinya
+  const looks = new Map(); // id -> { at, x, y, seat, offX, offY }: kapan ia muncul, dan letak yang sedang digambar
   let room = WIDE;
   let rest = null; // kamera saat menampilkan seluruh ruangan: { scale, x, y } = letak dunia (0,0) di layar
   let baseAt = null;
@@ -280,8 +297,8 @@ export function createMeetingScene(canvas) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (w === size.w && h === size.h && full === size.full && dpr === size.dpr && top === size.top && bottom === size.bottom) return;
     Object.assign(size, { w, h, full, dpr, top, bottom });
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    canvas.width = front.width = Math.round(w * dpr);
+    canvas.height = front.height = Math.round(h * dpr);
     room = w < 700 && full > w ? TALL : full < 520 && w > full * 1.7 ? LOW : WIDE;
     rest = fit(room.view, full);
     base.width = canvas.width;
@@ -327,69 +344,116 @@ export function createMeetingScene(canvas) {
     if (room.board) drawBoard(c, room.board, s.notes);
     room.plants.forEach(([x, y], i) => drawPlant(c, x, y, 1, t, i * 2));
 
-    const seated = new Map(); // kursi -> orangnya
-    for (const p of s.people) {
-      const seat = room.seats[p.meetingSeat];
-      if (seat) seated.set(seat, p);
-      if (!joined.has(p.id)) joined.set(p.id, now);
-    }
-    for (const id of joined.keys()) if (!s.people.some((p) => p.id === id)) joined.delete(id);
-
-    const drawRow = (row) => {
-      for (const seat of room.seats) {
-        if (seat.row !== row) continue;
-        drawChair(c, seat, true);
-        const p = seated.get(seat);
-        if (p) {
-          const pop = AVATAR * (1 - Math.exp(-(now - joined.get(p.id)) / 90));
-          c.save();
-          c.translate(seat.x, seat.y);
-          c.scale(pop, pop);
-          drawAvatar(c, {
-            ...p, channel: null, vrMove: null, item: null, touch: null, moving: false, petting: false, itemMoving: false, walk: 0, stride: 0,
-            seat: { far: 'sofa1', side: 'left', near: null }[row], // cara duduknya sama dengan di sofa dan di kursi meja
-            dir: { far: 'down', side: seat.dir, near: 'up' }[row],
-            arms: p.meetingArms ??= {},
-          }, t);
-          c.restore();
-        }
-        drawChair(c, seat, false);
-      }
-    };
-    drawRow('far');
-    drawTable(c, room.table);
-    drawRow('side');
-    drawRow('near');
-
     if (dim < 0.99) {
       c.fillStyle = `rgba(18,10,34,${(1 - dim) * 0.5})`;
       c.fillRect(baseAt.x, baseAt.y, baseAt.w, baseAt.h);
     }
     drawTv(c, room.tv, s.sharing); // setelah redup, supaya layarnya tetap menyala
-    if (s.big) return;
+    drawPeople(s, dt, now, k);
+  }
+
+  /** Letak dan pose tiap orang di tata letak ini. */
+  function placePeople(people, dt, now) {
+    for (const id of looks.keys()) if (!people.some((p) => p.id === id)) looks.delete(id);
+    const placed = [];
+    for (const p of people) {
+      const seat = p.stroll ? null : room.seats[p.meetingSeat];
+      if (!seat && !p.stroll) continue;
+      const x = seat ? seat.x : remap(p.stroll.x, MEETING.xs, room.xs);
+      const y = seat ? seat.y : remap(p.stroll.y, MEETING.ys, room.ys);
+      let look = looks.get(p.id);
+      if (!look) looks.set(p.id, look = { at: now, seat, offX: 0, offY: 0 });
+      else if (look.seat !== seat && look.room === room) { // bergeser halus antara kursi dan lantai
+        look.offX += look.x - x;
+        look.offY += look.y - y;
+      }
+      look.offX *= 1 - ease(dt, 14);
+      look.offY *= 1 - ease(dt, 14);
+      Object.assign(look, { x, y, seat, room });
+      placed.push({ p, seat, look, x: x + look.offX, y: y + look.offY });
+    }
+    return placed;
+  }
+
+  function drawPerson({ p, seat, look, x, y }, t, now) {
+    const pop = AVATAR * (1 - Math.exp(-(now - look.at) / 90));
+    const pose = seat
+      // Cara duduknya sama dengan di sofa dan di kursi meja ruang Utama
+      ? { seat: { far: 'sofa1', side: 'left', near: null }[seat.row], dir: { far: 'down', side: seat.dir, near: 'up' }[seat.row], moving: false, walk: 0, stride: 0 }
+      : { seat: null, dir: p.stroll.dir, moving: p.stroll.moving, walk: p.stroll.walk, stride: p.stroll.stride };
+    f.save();
+    f.translate(x, y);
+    f.scale(pop, pop);
+    drawAvatar(f, { ...p, channel: null, vrMove: null, item: null, touch: null, petting: false, itemMoving: false, ...pose, arms: p.meetingArms ??= {} }, t);
+    f.restore();
+  }
+
+  function drawPeople(s, dt, now, k) {
+    f.setTransform(1, 0, 0, 1, 0, 0);
+    f.clearRect(0, 0, front.width, front.height);
+    front.classList.toggle('away', s.big);
+    f.setTransform(k, 0, 0, k, cam.x * size.dpr, cam.y * size.dpr);
+    const t = now / 1000;
+    const placed = placePeople(s.people, dt, now);
+
+    // Semuanya diurutkan dari yang terjauh
+    const items = [{ y: room.table.y - 2, draw: () => drawTable(f, room.table) }];
+    const depth = (seat) => (seat.row === 'far' ? room.table.y - 3 : seat.row === 'near' ? seat.y + 17 : seat.y);
+    for (const seat of room.seats) {
+      const sitter = placed.find((q) => q.seat === seat);
+      items.push({
+        y: depth(seat),
+        draw() {
+          drawChair(f, seat, true);
+          if (sitter) drawPerson(sitter, t, now);
+          drawChair(f, seat, false);
+        },
+      });
+    }
+    for (const q of placed) if (!q.seat) items.push({ y: q.y, draw: () => drawPerson(q, t, now) });
+    for (const item of items.sort((a, b) => a.y - b.y)) item.draw();
+
+    if (dim < 0.99) { // hanya yang sudah tergambar yang ikut redup, bukan videonya
+      f.globalCompositeOperation = 'source-atop';
+      f.fillStyle = `rgba(18,10,34,${(1 - dim) * 0.5})`;
+      f.fillRect(baseAt.x, baseAt.y, baseAt.w, baseAt.h);
+      f.globalCompositeOperation = 'source-over';
+    }
 
     const label = Math.min(2, Math.max(1, 0.9 / cam.scale)); // tetap terbaca di layar kecil
     const left = -cam.x / cam.scale;
     const right = left + size.w / cam.scale;
-    const drawName = ([seat, p]) => {
-      // Gelembung di dekat TV akan tertutup videonya; selama ada yang berbagi, pesannya muncul sebagai toast
+    const drawName = ({ p, seat, x, y }) => {
+      // Selama ada yang berbagi layar, pesannya muncul sebagai toast supaya tidak menutupi TV
       const bubble = p.bubble && !s.sharing ? { ...p.bubble, lines: null } : null;
       const max = (room.gap - 8) / label - 44;
       const full = `${p.name} (kamu)`;
-      const name = p.id === s.selfId && fitName(c, full, max) === full ? full : fitName(c, p.name, max);
-      c.font = `700 14px ${FONT}`;
-      const half = Math.max(c.measureText(name).width / 2 + 34, bubble ? 103 / label : 0) * label;
-      const x = Math.max(left + half, Math.min(right - half, seat.x));
-      const up = { far: 120, side: 122, near: 102 }[seat.row];
-      drawLabels(c, { ...p, name, bubble }, { x, y: seat.y, label: up }, now, label, null, null);
+      const name = p.id === s.selfId && fitName(f, full, max) === full ? full : fitName(f, p.name, max);
+      f.font = `700 14px ${FONT}`;
+      const half = Math.max(f.measureText(name).width / 2 + 34, bubble ? 103 / label : 0) * label;
+      const up = (seat ? { far: 120, side: 122, near: 102 }[seat.row] : 118) + (seat?.high ? 25 * label : 0);
+      drawLabels(f, { ...p, name, bubble }, { x: Math.max(left + half, Math.min(right - half, x)), y, label: up }, now, label, null, null);
     };
     // Yang sedang berkirim pesan digambar terakhir, supaya gelembungnya tidak tertutup nama orang lain
-    [...seated].sort(([a, p], [b, q]) => Boolean(p.bubble) - Boolean(q.bubble) || a.y - b.y).forEach(drawName);
+    placed.sort((a, b) => Boolean(a.p.bubble) - Boolean(b.p.bubble) || a.y - b.y).forEach(drawName);
+  }
+
+  /** Yang diklik di (sx, sy) px layar: { seat } atau titik jalan { x, y }; null kalau di dinding. */
+  function pick(sx, sy) {
+    if (!cam) return null;
+    const x = (sx - cam.x) / cam.scale;
+    const y = (sy - cam.y) / cam.scale;
+    const area = { far: [102, 28], side: [112, 12], near: [70, 24] }; // [ke atas, ke bawah] dari titik duduknya
+    const seat = room.seats.findIndex((q) => Math.abs(x - q.x) < 36 && y > q.y - area[q.row][0] && y < q.y + area[q.row][1]);
+    if (seat >= 0) return { seat };
+    if (y < room.wall) return null;
+    return { x: remap(x, room.xs, MEETING.xs), y: remap(y, room.ys, MEETING.ys) };
   }
 
   return {
     resize,
     render,
+    pick,
     get tall() { return room === TALL; },
     /** Skala terlalu kecil untuk membaca TV, mis. HP yang direbahkan. */
     get tiny() { return room !== TALL && Boolean(rest) && rest.scale < 0.6; },
