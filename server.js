@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 import express from 'express';
 import { Server } from 'socket.io';
 import {
-  BOWL, CAT_SPEED, CAT_SPOTS, CHORDS, COLORS, EMOTES, GENDERS, HAIRS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, PUZZLE, REACTIONS, SEATS, SIT_RANGE, SPAWNS, TRACKS, VOTE_MIN_PLAYERS, clampToFloor, findPath, hairFor,
+  BOWL, CAT_SPEED, CAT_SPOTS, CHORDS, COLORS, EMOTES, GENDERS, HAIRS, ITEMS, ITEM_RANGE, LIMITS, MAX_PLAYERS, MEETING_SEATS, NOTE_COLORS, PAINT, PET_RANGE, PET_SPOTS, PLAYER_SPOT, PUZZLE, REACTIONS, SEATS, SIT_RANGE, SPAWNS, TRACKS, VOTE_MIN_PLAYERS, clampToFloor, clampToMeeting, findPath, hairFor,
 } from './public/world.js';
 import { BRICKS, MODELS, cleanBrick, currentLayer, landing } from './public/bricks-data.js';
 import { LAST, boxAct, boxMoved, boxStep, setBox } from './public/box-data.js';
@@ -274,8 +274,8 @@ function cleanText(value, max) {
   return censor(Array.from(text).slice(0, max).join('').trim());
 }
 
-const publicPlayer = ({ id, name, gender, hair, color, seat, item, voice, channel, sharing, meetingSeat, x, y, dir, mate, touch }) => ({
-  id, name, gender, hair, color, seat, item, voice, channel, sharing, meetingSeat, x, y, dir, mate, touch,
+const publicPlayer = ({ id, name, gender, hair, color, seat, item, voice, channel, sharing, meetingSeat, meetingAt, x, y, dir, mate, touch }) => ({
+  id, name, gender, hair, color, seat, item, voice, channel, sharing, meetingSeat, meetingAt, x, y, dir, mate, touch,
 });
 
 const VOICE_CHANNELS = ['santai', 'meeting'];
@@ -975,6 +975,7 @@ io.on('connection', (socket) => {
       channel: null, // salah satu VOICE_CHANNELS selama di voice
       sharing: false, // sedang membagikan layar di meeting
       meetingSeat: null, // nomor kursi di ruang meeting
+      meetingAt: null, // { x, y, dir } selama berdiri di ruang meeting
       x: spawn.x,
       y: spawn.y,
       dir: 'down',
@@ -1127,8 +1128,8 @@ io.on('connection', (socket) => {
     const channel = data.state && data.channel;
     if (data.state && !VOICE_CHANNELS.includes(channel)) return fail('invalid', 'Saluran voice tidak dikenal.');
     if (player.voice === data.state && player.channel === channel) return;
-    if (channel !== 'meeting') player.meetingSeat = null;
-    else if (player.channel !== 'meeting') { // kursi kosong pertama; tidak berpindah selama ia di sana
+    if (channel !== 'meeting') Object.assign(player, { meetingSeat: null, meetingAt: null });
+    else if (player.channel !== 'meeting') { // langsung duduk di kursi kosong pertama
       const taken = new Set([...room.players.values()].map((p) => p.meetingSeat));
       player.meetingSeat = 0;
       while (taken.has(player.meetingSeat)) player.meetingSeat++;
@@ -1136,6 +1137,29 @@ io.on('connection', (socket) => {
     Object.assign(player, { voice: data.state, channel, sharing: player.sharing && channel === 'meeting' });
     if (channel === 'meeting') player.item = null; // ditaruh supaya bisa dipakai yang lain
     if (data.state) socket.emit('turn', turnServers(player)); // harus sampai sebelum `state`, yang memulai sambungan
+    broadcastState(room);
+  });
+
+  onPlayer('meeting_move', [30, 40], (data, player, room) => {
+    if (!player.meetingAt || !Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
+    Object.assign(player.meetingAt, clampToMeeting(data.x, data.y));
+    if (['up', 'down', 'left', 'right'].includes(data.dir)) player.meetingAt.dir = data.dir;
+    socket.to(room.code).emit('meeting_move', { id: player.id, ...player.meetingAt });
+  });
+
+  onPlayer('meeting_stand', [4, 8], (_data, player, room) => {
+    const seat = MEETING_SEATS[player.meetingSeat];
+    if (!seat) return;
+    Object.assign(player, { meetingSeat: null, meetingAt: { x: seat.exitX, y: seat.exitY, dir: 'down' } });
+    broadcastState(room);
+  });
+
+  onPlayer('meeting_sit', [4, 8], (data, player, room) => {
+    const seat = Number.isInteger(data.seat) ? MEETING_SEATS[data.seat] : null;
+    if (!seat || !player.meetingAt) return fail('invalid', 'Kursi itu tidak bisa dipakai.');
+    if ([...room.players.values()].some((p) => p.meetingSeat === data.seat)) return fail('seat_taken', 'Kursi itu sudah dipakai.');
+    if (Math.hypot(player.meetingAt.x - seat.exitX, player.meetingAt.y - seat.exitY) > SIT_RANGE) return fail('too_far', 'Dekati kursinya dulu.');
+    Object.assign(player, { meetingSeat: data.seat, meetingAt: null });
     broadcastState(room);
   });
 
