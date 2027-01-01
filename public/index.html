@@ -15,6 +15,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232a1d30'/%3E%3Cpath d='M11 6h10l5 11H6z' fill='%23ffc877'/%3E%3Cpath d='M16 17v8M11 26h10' stroke='%23fff3df' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="saga/saga.css">
+  <link rel="stylesheet" href="brawl/brawl.css">
   <link rel="stylesheet" href="us.css">
 </head>
 <body>
@@ -86,6 +87,7 @@
         </div>
         <div class="top-info">
           <button id="usBtn" class="pill" title="Kita berdua" aria-label="Kita berdua"><i data-icon="pair"></i><span>Kita</span><b id="usBadge"></b></button>
+          <button id="brawlBtn" class="pill" title="Main Gulat Hewan" aria-label="Main Gulat Hewan"><i data-icon="paw"></i><span>Gulat</span></button>
           <button id="hairBtn" class="pill" title="Ganti gaya rambut" aria-label="Ganti gaya rambut"><i data-icon="scissors"></i><span>Gaya</span></button>
           <button id="voiceJoin" class="pill" title="Gabung voice chat" aria-label="Gabung voice chat"><i data-icon="mic"></i><span>Voice</span></button>
           <div id="voiceBar" role="group" aria-label="Voice chat" hidden>
@@ -361,6 +363,49 @@
     <div id="puzzleTools" class="puzzle-tools" hidden>
       <button id="puzzlePeek" class="soft" aria-pressed="false">Intip gambar</button>
       <button id="puzzleNew" class="soft">Ganti puzzle</button>
+    </div>
+  </dialog>
+
+  <dialog id="brawlDialog" aria-label="Gulat Hewan">
+    <header>
+      <h2>Gulat Hewan</h2>
+      <button id="brawlVoice" class="pill"></button>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup Gulat Hewan"></button>
+      <button class="icon plain" data-b="exit" data-icon="close" aria-label="Keluar dari pertandingan"></button>
+    </header>
+    <div data-b="lobby">
+      <p>Kalian mengecil jadi hewan di atas meja tengah. Enam ronde, enam permainan berbeda. Poin terbanyak jadi juara.</p>
+      <div class="b-animals" data-b="animals" role="group" aria-label="Pilih hewan"></div>
+      <ol class="b-modes" data-b="modes" aria-label="Urutan permainan"></ol>
+      <label class="b-bots"><input type="checkbox" data-b="bots"> Tambah lawan komputer (minimal 4 hewan)</label>
+      <button class="primary" data-b="start" disabled>Mulai</button>
+      <p data-b="status" role="status"></p>
+    </div>
+    <div class="b-stage" data-b="stage">
+      <canvas data-b="canvas" aria-label="Arena Gulat Hewan"></canvas>
+      <div class="b-labels" data-b="labels" aria-hidden="true"></div>
+      <div class="b-pops" data-b="pops" aria-hidden="true"></div>
+      <div class="b-chips" data-b="chips"></div>
+      <div class="b-top"><div class="b-clock"><span data-b="round"></span><b data-b="time"></b></div><div class="b-score" data-b="score" hidden></div></div>
+      <div class="b-feed" data-b="feed" role="log"></div>
+      <div class="b-note" data-b="note" role="status" hidden></div>
+      <div class="b-banner" data-b="banner" role="status"></div>
+      <p class="b-help" data-b="help" hidden></p>
+      <p class="b-watch" data-b="watch" hidden>Kamu menonton. Ikut bermain di ronde berikutnya.</p>
+      <div class="b-touch" data-b="touch" hidden>
+        <div class="b-stick" data-b="stick"><i></i></div>
+        <button data-b="jump">Lompat</button>
+        <button data-b="hit">Pukul</button>
+        <button data-b="grab">Pegang</button>
+      </div>
+      <div class="b-card" data-b="card" hidden>
+        <div data-b="cardBody" role="status"></div>
+        <div class="b-count" data-b="count"></div>
+        <div class="b-actions" data-b="actions" hidden>
+          <button class="primary" data-b="again">Main lagi</button>
+          <button class="soft" data-b="done">Selesai</button>
+        </div>
+      </div>
     </div>
   </dialog>
 

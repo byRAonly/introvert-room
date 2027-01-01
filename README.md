@@ -50,6 +50,7 @@ Yang perlu diketahui:
 | Puzzle bersama | Duduk di meja tengah, tekan Puzzle, pilih gambar (atau tambahkan gambar sendiri) dan jumlah keping; teman ikut dari kursi seberang | Sama |
 | Rakit balok bersama | Duduk di meja tengah, tekan Rakit balok, pilih tokoh atau rakit bebas; pilih balok lalu ketuk tempatnya | Sama |
 | Petualangan berdua | Klik jam dinding, pilih satu dari lima bab, lalu masing-masing pilih satu peran | Sama |
+| Gulat Hewan (2-8 orang) | Tombol Gulat di bar atas, pilih hewan, lalu Mulai | Ikon tapak di bar atas |
 | Seri 3D "Rumah Pukul 11.11" | Klik jam dinding, lalu Rumah Pukul 11.11 | Sama |
 | Main dengan stick (Xbox, PlayStation, dan sejenisnya) | Analog kiri atau D-pad untuk jalan, tombol bawah (A / ✕) untuk memakai benda yang menyala. Saat duduk, arah memilih permainan dan tombol kanan (B / ○) untuk berdiri; saat membawa barang, D-pad memilih tombolnya. Tombol Menu / Options untuk memilih tombol di layar | Sama, kalau stick-nya tersambung ke HP |
 | Keyboard di petualangan | WASD / panah untuk jalan, `E` pakai benda, `Spasi` dan `Q` tindakan, `1`-`4` simbol atau gaya dansa | - |
@@ -101,6 +102,29 @@ Lima episode bersambung: Bengkel Jam, Rumah Kaca, Perpustakaan Surat, Loteng, da
 - Petunjuk terbuka bertahap setelah beberapa menit di teka-teki yang sama (`HINT_SECONDS`). Kalau semua petunjuk sudah keluar, teka-tekinya bisa dilewati asal berdua setuju.
 - Butuh browser dengan WebGL2. Di perangkat lemah gambarnya otomatis lebih ringan; bisa diganti di menu.
 
+## Gulat Hewan (3D, 2-8 orang)
+
+Meja tengah berubah jadi arena raksasa. Satu pertandingan terdiri dari enam ronde, dan poin terbanyak jadi juara:
+
+1. **Gulat Meja**: pukul sampai pingsan, angkat, lempar ke luar. Yang terakhir bertahan menang.
+2. **Raja Bantal**: paling lama berdiri di tengah bantal.
+3. **Meja Menyusut**: pinggir meja runtuh tiap 8 detik.
+4. **Rebutan Ikan**: dua tim, bawa ikan ke keranjang sendiri.
+5. **Sepak Bola Hewan**: dua tim, bolanya gulungan wol.
+6. **Kabur dari Kucing Raksasa**: hindari cakarnya dan lompati ekornya. Semua yang selamat dapat poin.
+
+| Aksi | Keyboard & mouse | Stick | HP |
+| --- | --- | --- | --- |
+| Jalan | WASD / panah | Analog kiri | Jempol kiri |
+| Lompat, atau berontak saat diangkat | `Spasi` | A / ✕ | Lompat |
+| Pukul | `J` / klik kiri | X / □ | Pukul |
+| Pegang, lalu lempar | `E` / klik kanan | Y / △ | Pegang |
+| Keluar di tengah pertandingan | `Esc` dua kali | Menu dua kali | Tombol silang dua kali |
+
+- Kursi kosong diisi lawan komputer sampai minimal empat hewan dan jumlahnya genap. Bisa dimatikan di layar pilih hewan.
+- Yang datang di tengah pertandingan menonton dulu, lalu ikut di ronde berikutnya. Kalau sinyalnya putus, poinnya tetap ada saat kembali.
+- Semua pukulan dan tabrakan dihitung di server (30 langkah per detik) dan dikirim 15 kali per detik, sekitar 5 KB per detik untuk tiap orang. Hasil pertandingan tidak disimpan.
+
 ## Struktur
 
 ```
@@ -132,6 +156,11 @@ public/saga/engine.js  Aturan dunia 3D (dipakai server & klien)
 public/saga/kinds.js   Jenis-jenis teka-teki (dipakai server & klien)
 public/saga/view.js    Gambar 3D (Three.js); model di mold, props, build, boards
 public/saga/ui.js      Kendali, tulisan di layar, menu
+brawl-server.js        Gulat Hewan: kursi, ronde, skor, dan dunia tiap ruangan
+brawl-bots.js          Gulat Hewan: lawan komputer
+public/brawl/rules.js  Gulat Hewan: fisika & enam mode (dipakai server & klien)
+public/brawl/view.js   Gulat Hewan: gambar 3D (Three.js)
+public/brawl/ui.js     Gulat Hewan: kendali, prediksi gerak, tulisan di layar
 public/rtc.js          Sambungan WebRTC antar browser
 public/voice.js        Voice chat
 public/denoise.js      Peredam bising RNNoise

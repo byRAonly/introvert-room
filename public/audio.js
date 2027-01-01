@@ -638,6 +638,33 @@ export function boxSound(kind, i = 0, high = false) {
   else bell([60, 64, 67, 69, 67, 64, 62, 60, 72, 76, 79, 84], 0.24, 0.06);
 }
 
+/** Gulat Hewan: bunyi pukulan dan lompatan dibuat dari nada yang meluncur turun atau naik. */
+export function brawlSound(kind) {
+  if (!effectsOn) return;
+  if (kind === 'tick') return bell([72], 0, 0.05);
+  if (kind === 'go') return bell([72, 84], 0.05, 0.06);
+  if (kind === 'win') return bell([72, 76, 79, 84], 0.09, 0.05);
+  if (kind === 'score') return bell([79, 84, 88], 0.06, 0.05);
+  if (kind === 'ko') return bell([76, 72, 67, 60], 0.08, 0.05);
+  const slide = { hit: [210, 70, 0.13, 0.3], big: [170, 38, 0.3, 0.5], slam: [110, 30, 0.45, 0.6], out: [520, 90, 0.6, 0.12], jump: [260, 560, 0.14, 0.09], hop: [260, 560, 0.14, 0.03], throw: [330, 720, 0.2, 0.1], grab: [180, 260, 0.08, 0.12], free: [300, 620, 0.16, 0.12], swing: [420, 200, 0.09, 0.05] }[kind];
+  if (!slide) return undefined;
+  context();
+  const [from, to, sec, level] = slide;
+  const at = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  osc.type = ['hit', 'big', 'slam'].includes(kind) ? 'triangle' : 'sine';
+  osc.frequency.setValueAtTime(from, at);
+  osc.frequency.exponentialRampToValueAtTime(to, at + sec);
+  const g = gainNode(level, ctx.destination);
+  g.gain.setValueAtTime(level, at);
+  g.gain.exponentialRampToValueAtTime(0.0005, at + sec);
+  osc.connect(g);
+  osc.start(at);
+  osc.stop(at + sec + 0.02);
+  osc.onended = () => g.disconnect();
+  return undefined;
+}
+
 /** Keping puzzle atau balok terpasang; `done` = semuanya selesai. */
 export function snap(done) {
   if (!effectsOn) return;

@@ -17,6 +17,7 @@ import {
 } from './public/quest-data.js';
 import { censor } from './kata-kasar.js';
 import { attachSaga } from './saga-server.js';
+import { attachBrawl } from './brawl-server.js';
 import { attachCouple, whoIs } from './couple-server.js';
 
 const PASSWORD_MIN = 8;
@@ -571,6 +572,7 @@ function syncGame(room) {
   }
   for (const id of room.questOpen) if (!room.players.has(id)) closeQuest(room, id);
   saga.sync(room);
+  brawl.sync(room);
   couple.sync(room);
 }
 
@@ -883,6 +885,7 @@ function safely(event, ack, run) {
 /* ---------- Petualangan 3D "Rumah Pukul 11.11" ---------- */
 
 const saga = attachSaga({ io, save, fail, hintMs: HINT_MS, onEnd: (room) => giveGift(room, 'clock') });
+const brawl = attachBrawl({ io, fail });
 
 /* ---------- Kita berdua ---------- */
 
@@ -1757,6 +1760,7 @@ io.on('connection', (socket) => {
   });
 
   saga.register(onPlayer);
+  brawl.register(onPlayer);
   couple.register(onPlayer);
 
   onPlayer('pet_cat', [5, 10], (_data, player, room) => {
