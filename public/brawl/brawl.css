@@ -1,4 +1,5 @@
 /* "Gulat Hewan" */
+#brawlBtn.active { box-shadow: 0 0 0 2px var(--amber); color: var(--amber); }
 #brawlDialog[open]:not(.playing) { width: min(760px, calc(100% - 16px)); max-height: calc(var(--app-h, 100vh) - 12px); overflow-y: auto; padding: 10px 14px 14px; }
 #brawlDialog header { gap: 8px; }
 #brawlDialog header h2 { flex: 1; min-width: 0; }
