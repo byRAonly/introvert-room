@@ -9,7 +9,7 @@ import { createUs } from './us.js';
 import { createPad } from './gamepad.js';
 import { iconSvg } from './icons.js';
 import {
-  boxSound, ping, playChord, playTrack, purr, setDucked, setEffects, setMusicAudible, setRain, setRainLevel, questSound, snap, unlockAudio, wakeAudio,
+  boxSound, brawlSound, ping, playChord, playTrack, purr, setDucked, setEffects, setMusicAudible, setRain, setRainLevel, questSound, snap, unlockAudio, wakeAudio,
 } from './audio.js';
 import { outside } from './weather.js';
 import { setTurnServers } from './rtc.js';
@@ -50,6 +50,7 @@ let vote = null; // voting yang sedang berjalan
 let voteTick = 0;
 let lastMessage = 0;
 let dimIndex = 0;
+let brawlCalled = false; // ada teman yang menunggu di Gulat Hewan
 let sagaCalled = false; // ada teman yang menunggu di petualangan 3D
 let questCalled = false; // ada teman yang menunggu di balik jam
 
@@ -107,6 +108,7 @@ function toast(text, ms = 2600) {
   if ($('bricksDialog').open) bricksNote(text, ms);
   if ($('questDialog').open) questNote(text, ms);
   if ($('sagaDialog').open) saga?.say(text, ms);
+  if ($('brawlDialog').open) brawl?.say(text, ms);
   if ($('usDialog').open) us.tell(text, ms);
   if ($('roofDialog').open) us.roof.tell(text, ms);
   if ($('filmDialog').open) us.film.tell(text, ms);
@@ -359,7 +361,10 @@ function join(profile) {
     if (voice.active) announceVoice(); // tersambung lagi setelah sinyal putus
     for (const m of res.history) logMessage(m);
     if (firstTime) setUnread(0);
-    else saga?.resume();
+    else {
+      saga?.resume();
+      brawl?.resume();
+    }
     us.greet(res.us.news, !firstTime);
   });
 }
@@ -614,6 +619,7 @@ socket.on('disconnect', (reason) => {
     return;
   }
   $('offline').hidden = false;
+  brawl?.lost();
   saga?.lost(); // dunianya tetap di layar; saga.resume() melanjutkannya
   $('questDialog').close(); // masuk lagi lewat jam; progresnya tersimpan
   setInvite(null);
@@ -807,7 +813,7 @@ function renderVoice() {
   $('voiceMute').disabled = voiceStarting;
   $('voiceMute').setAttribute('aria-pressed', voice.muted && !voice.listening);
   label('voiceLeave', 'hangup', 'Keluar voice');
-  for (const id of ['puzzleVoice', 'bricksVoice', 'questVoice', 'sagaVoice', 'roofVoice', 'filmVoice']) {
+  for (const id of ['puzzleVoice', 'bricksVoice', 'questVoice', 'sagaVoice', 'brawlVoice', 'roofVoice', 'filmVoice']) {
     if (!voice.active) label(id, 'mic', 'Voice', 'Gabung voice chat');
     else label(id, voice.listening || voice.muted ? 'micOff' : 'mic', voice.listening ? 'Bicara' : voice.muted ? 'Mikrofon mati' : 'Mikrofon nyala');
     $(id).disabled = voiceStarting;
@@ -1012,7 +1018,7 @@ $('voiceMute').addEventListener('click', () => {
   renderVoice();
   announceVoice();
 });
-for (const id of ['puzzleVoice', 'bricksVoice', 'questVoice', 'sagaVoice', 'roofVoice', 'filmVoice']) $(id).addEventListener('click', () => (voice.active ? $('voiceMute').click() : enterVoice('santai')));
+for (const id of ['puzzleVoice', 'bricksVoice', 'questVoice', 'sagaVoice', 'brawlVoice', 'roofVoice', 'filmVoice']) $(id).addEventListener('click', () => (voice.active ? $('voiceMute').click() : enterVoice('santai')));
 $('voiceLeave').addEventListener('click', leaveVoice);
 if (matchMedia('(max-width: 700px), (max-height: 480px)').matches) $('voiceList').open = false; // di HP dilipat dulu
 renderVoice();
@@ -1284,6 +1290,7 @@ const isTyping = (el) => el.matches?.('input, textarea, select') || document.que
 window.addEventListener('keydown', (e) => {
   if (questKey(e)) return;
   if (saga?.isOpen && !e.target.matches?.('input, textarea') && saga.key(e)) return setDevice('keys');
+  if (brawl?.isOpen && brawl.key(e)) return setDevice('keys');
   if (e.code === 'Escape' && e.target === $('chatInput')) e.target.blur(); // kembali ke WASD
   if (!session || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
   const meeting = !$('meeting').hidden;
@@ -1300,8 +1307,8 @@ window.addEventListener('keydown', (e) => {
     $('chatInput').focus();
   }
 });
-window.addEventListener('keyup', (e) => { saga?.keyUp(e); keys.delete(keyDir(e)); questKeys.delete(keyDir(e)); });
-window.addEventListener('blur', () => { saga?.clear(); keys.clear(); questKeys.clear(); });
+window.addEventListener('keyup', (e) => { saga?.keyUp(e); brawl?.keyUp(e); keys.delete(keyDir(e)); questKeys.delete(keyDir(e)); });
+window.addEventListener('blur', () => { saga?.clear(); brawl?.clear(); keys.clear(); questKeys.clear(); });
 document.addEventListener('focusin', (e) => isTyping(e.target) && keys.clear());
 
 /* ---------- Klik / tap di ruangan ---------- */
@@ -1459,6 +1466,8 @@ function updateDock() {
   updateBricksSeat(atTable && !inMeeting());
   $('dropBtn').hidden = !item;
   $('questBtn').hidden = !questCalled || inMeeting();
+  $('brawlBtn').hidden = inMeeting();
+  $('brawlBtn').classList.toggle('active', brawlCalled);
   const together = us.dock(inMeeting());
   $('held').hidden = !item && !atTable && !together && $('questBtn').hidden;
   $('chords').hidden = item !== 'guitar';
@@ -2652,6 +2661,36 @@ socket.on('saga_call', (name) => {
   if ($('pingBtn').getAttribute('aria-pressed') === 'true') ping();
 });
 
+/* ---------- Gulat Hewan (3D, ramai-ramai) ---------- */
+
+let brawl = null; // dimuat saat pertama kali dibuka
+async function openBrawl() {
+  const fail = () => toast('Gulat Hewan belum bisa dimuat. Periksa koneksimu, atau coba browser lain.');
+  try {
+    brawl ??= (await import('./brawl/ui.js')).createBrawl({
+      dialog: $('brawlDialog'), socket, send, openDialog, sound: brawlSound,
+      rumble: (power, ms) => { if (device === 'pad') pad.rumble(power, ms); },
+      padNames: () => pad.names, device: () => device, isTouch: () => TOUCH,
+    });
+  } catch (err) {
+    console.error('Gulat Hewan gagal dimuat:', err);
+    return fail();
+  }
+  if (!session) return undefined;
+  brawlCalled = false;
+  updateDock();
+  return (await brawl.open()) || fail();
+}
+$('brawlBtn').addEventListener('click', openBrawl);
+socket.on('brawl_call', (name) => {
+  if (!session) return;
+  brawlCalled = Boolean(name);
+  updateDock();
+  if (!name) return;
+  toast(`${name} mengajak main Gulat Hewan. Tekan Gulat di atas untuk ikut.`, 6000);
+  if ($('pingBtn').getAttribute('aria-pressed') === 'true') ping();
+});
+
 /* ---------- Stick controller, dan keyboard di petualangan ---------- */
 
 const pad = createPad();
@@ -2810,13 +2849,15 @@ function readPad(now) {
     showPadHint(null);
     steerQuest();
     saga?.quiet();
+    brawl?.quiet();
     return;
   }
   const { move, look, pressed, nudge, cross } = g;
   const dialog = topDialog();
   const playing = inQuest(dialog);
   const inSaga = Boolean(saga?.isOpen) && dialog === $('sagaDialog');
-  const base = inSaga && saga.inPlay ? 'saga' : playing ? 'quest' : dialog ? dialog.id : $('meeting').hidden ? 'room' : 'meeting';
+  const inBrawl = Boolean(brawl?.isOpen) && dialog === $('brawlDialog');
+  const base = inBrawl && brawl.inPlay ? 'brawl' : inSaga && saga.inPlay ? 'saga' : playing ? 'quest' : dialog ? dialog.id : $('meeting').hidden ? 'room' : 'meeting';
   if (padPlace.split('+')[0] !== base) padMenu = false;
   if (pressed.menu && (playing || base === 'room')) padMenu = !padMenu;
   const choices = base === 'room' && !padMenu && dockChoices();
@@ -2836,7 +2877,9 @@ function readPad(now) {
   }
   padSpot = null;
   if (saga && place !== 'saga') saga.quiet();
-  if (place === 'saga') saga.pad({ move, look, pressed: now - padSince > 250 ? pressed : {}, nudge });
+  if (brawl && place !== 'brawl') brawl.quiet();
+  if (place === 'brawl') brawl.pad({ move, pressed: now - padSince > 250 ? pressed : {} });
+  else if (place === 'saga') saga.pad({ move, look, pressed: now - padSince > 250 ? pressed : {}, nudge });
   else if (place === 'quest') {
     questStick = move;
     if (nudge) quest.nudge(nudge);
@@ -3187,7 +3230,7 @@ function frame(now) {
   if (self) focus = self.seat ? { x: SEATS[self.seat].kind === 'chair' ? W / 2 : self.x, y: self.y, seated: true } : { x: self.x, y: self.y };
 
   us.drawCat(now);
-  if (saga?.covers || $('roofDialog').open) return; // ruang tamunya sedang tertutup dunia 3D
+  if (saga?.covers || brawl?.covers || $('roofDialog').open) return; // ruang tamunya sedang tertutup dunia 3D
   const sky = outside();
   setRainLevel(sky.rain);
   drawMeeting(dt, now, sky);
