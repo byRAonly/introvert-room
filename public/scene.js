@@ -46,13 +46,14 @@ export const HOTSPOTS = [
   { type: 'easel', label: 'Papan gambar bersama', x: EASEL.x - 50, y: EASEL.y - 122, w: 100, h: 126 },
   { type: 'board', label: 'Papan catatan', x: BOARD.x - 8, y: BOARD.y - 8, w: BOARD.w + 16, h: BOARD.h + 16 },
   { type: 'item', item: 'guitar', label: 'Main gitar', x: GUITAR.x - 32, y: GUITAR.y - 105, w: 64, h: 115 },
-  { type: 'item', item: 'coffee', label: 'Buat kopi', x: 1082, y: 198, w: 296, h: 102 },
+  { type: 'item', item: 'water', label: 'Ambil air', x: 1082, y: 175, w: 104, h: 125 },
+  { type: 'item', item: 'coffee', label: 'Buat kopi', x: 1188, y: 198, w: 190, h: 102 },
   { type: 'item', item: 'book', label: 'Ambil buku', x: 60, y: 66, w: 215, h: 268 },
   ...Object.entries(SEATS).map(([seat, s]) => {
     const [half, up, down] = SEAT_AREA[s.kind];
     return { type: 'seat', seat, label: SEAT_LABEL[s.kind], x: s.x - half, y: s.y - up, w: half * 2, h: up + down };
   }),
-  { type: 'table', label: 'Main di meja: puzzle & balok', x: 625, y: 440, w: 150, h: 145 },
+  { type: 'table', label: 'Main di meja', x: 625, y: 440, w: 150, h: 145 },
   { type: 'letters', label: 'Rak surat', x: DESK.x - 124, y: DESK.top - 32, w: 108, h: 84 },
   { type: 'parcels', label: 'Titip sesuatu', x: DESK.x - 14, y: DESK.top - 36, w: 138, h: 88 },
   { type: 'calendar', label: 'Hari spesial', x: CALENDAR.x - 6, y: CALENDAR.y - 8, w: CALENDAR.w + 12, h: CALENDAR.h + 14 },
@@ -209,7 +210,7 @@ function drawShelf(c) {
   for (let row = 0; row < 4; row++) {
     const base = y + 10 + (row + 1) * 62;
     let bx = x + 15;
-    const stop = x + w - 24 - (row % 2 ? 46 : 0);
+    const stop = x + w - 24 - (row === 0 ? 28 : row % 2 ? 46 : 0);
     while (bx < stop) {
       const bw = 8 + rand() * 9;
       const bh = 34 + rand() * 16;
@@ -218,6 +219,13 @@ function drawShelf(c) {
       c.fillRect(bx + 2, base - bh + 6, bw - 4, 2);
       bx += bw + 1.5;
       if (rand() > 0.88) bx += 9;
+    }
+    if (row === 0) {
+      // Air freshener menggantikan 1 buku di pojok kanan rak paling atas
+      const ax = x + w - 34;
+      box(c, ax - 7, base - 28, 14, 28, 4, '#eef7f4');
+      box(c, ax - 5, base - 33, 10, 6, 2, '#78c2ad');
+      oval(c, ax + 3, base - 30, 2, 2, '#3a5a52');
     }
     if (row === 1) {
       box(c, stop + 16, base - 18, 20, 18, 4, '#c17a52');
@@ -258,11 +266,20 @@ function drawCounter(c) {
   box(c, m - 17, 258, 16, 12, 3, '#f0e4d0');
   oval(c, m - 27, 216, 4, 4, '#ff9a5a');
   oval(c, m - 15, 216, 4, 4, '#8bd08a');
-  // Toples biji kopi, teko, tumpukan cangkir
-  box(c, 1100, 238, 30, 44, 6, 'rgba(200,215,220,.4)');
-  box(c, 1103, 252, 24, 28, 4, '#5a3422');
-  box(c, 1098, 232, 34, 9, 3, '#c98d3c');
-  box(c, 1146, 254, 26, 28, 6, '#c8553d');
+  // Dispenser & galon air
+  const gx = 1132;
+  box(c, gx - 22, 232, 44, 50, 6, '#e6edf2');
+  box(c, gx - 16, 246, 32, 26, 4, '#343a44');
+  box(c, gx - 9, 250, 5, 9, 2, '#5ba4cf');
+  box(c, gx + 4, 250, 5, 9, 2, '#d96b5a');
+  box(c, gx - 10, 264, 20, 4, 2, '#c0c8cc');
+  box(c, gx - 8, 224, 16, 10, 3, '#4c99c4');
+  box(c, gx - 19, 178, 38, 48, 9, 'rgba(130, 205, 238, 0.55)');
+  box(c, gx - 15, 194, 30, 30, 6, 'rgba(110, 195, 235, 0.45)');
+  strokePath(c, 'rgba(255,255,255,.45)', 2.5, () => {
+    c.moveTo(gx - 12, 188);
+    c.lineTo(gx - 12, 218);
+  });
   for (let i = 0; i < 3; i++) box(c, 1194, 271 - i * 11, 26, 11, 3, i % 2 ? '#d7819b' : '#f0e4d0');
 }
 
@@ -475,15 +492,15 @@ export function drawBigCat(c, kind, t, happy, bow) {
 }
 
 /** Kepala kucing di titik (0,0). happy: 0 = tidur, 1 = senang. */
-function drawCatHead(c, t, happy) {
+function drawCatHead(c, t, happy, angry = false) {
   const necklace = catWear === 'bell' || catWear === 'scarf'; // menggantikan pitanya
   if ((gifts.has('ribbon') && !necklace) || bigBow) drawBow(c);
-  const twitch = Math.sin(t * 13) * 2.5 * happy;
+  const twitch = angry ? Math.sin(t * 24) * 3 : Math.sin(t * 13) * 2.5 * happy;
   for (const s of [-1, 1]) {
     for (const [k, fill] of [[1, FUR.main], [0.55, '#eab3a0']]) {
       c.beginPath();
       c.moveTo(s * (10 + 7 * k), -6 - (1 - k) * 6);
-      c.lineTo(s * 15 + twitch * s * k, -13 - 14 * k);
+      c.lineTo(s * (angry ? 19 : 15) + twitch * s * k, (angry ? -8 : -13) - (angry ? 10 : 14) * k);
       c.lineTo(s * (10 - 7 * k), -13 - (1 - k) * 2);
       c.closePath();
       c.fillStyle = fill;
@@ -496,9 +513,17 @@ function drawCatHead(c, t, happy) {
   oval(c, 0, 6, 9, 6, FUR.cream);
   oval(c, 0, 2.5, 2.4, 1.8, '#a5524a');
   for (const s of [-1, 1]) {
-    if (happy > 0.05) oval(c, s * 13, 5.5, 4, 2.4, `rgba(235,95,95,${happy * 0.5})`);
-    const open = happy > 0.45; // tidur: merem ke bawah, senang: mata melengkung ke atas
-    strokePath(c, FUR.line, 1.9, () => c.arc(s * 9, open ? 1 : -3, 4, open ? Math.PI : 0, open ? TAU : Math.PI));
+    if (angry) {
+      strokePath(c, FUR.line, 2, () => {
+        c.moveTo(s * 5, -2);
+        c.lineTo(s * 13, -5);
+      });
+      oval(c, s * 9, 1.5, 2.3, 2.6, '#d9534f');
+    } else {
+      if (happy > 0.05) oval(c, s * 13, 5.5, 4, 2.4, `rgba(235,95,95,${happy * 0.5})`);
+      const open = happy > 0.45; // tidur: merem ke bawah, senang: mata melengkung ke atas
+      strokePath(c, FUR.line, 1.9, () => c.arc(s * 9, open ? 1 : -3, 4, open ? Math.PI : 0, open ? TAU : Math.PI));
+    }
     strokePath(c, 'rgba(255,245,230,.6)', 1, () => {
       c.moveTo(s * 11, 6);
       c.lineTo(s * 25, 4);
@@ -579,11 +604,11 @@ function drawCushion(c) {
 }
 
 /** Kucing berjalan menghadap kiri; dibalik lewat scale untuk ke kanan. */
-function drawCatWalking(c, t) {
-  const step = t * 11;
-  strokePath(c, FUR.tail, 8, () => {
+function drawCatWalking(c, t, angry = false) {
+  const step = t * (angry ? 16 : 11);
+  strokePath(c, FUR.tail, angry ? 10 : 8, () => {
     c.moveTo(27, -27);
-    c.quadraticCurveTo(44, -34, 40 + Math.sin(t * 4) * 5, -58);
+    c.quadraticCurveTo(44, -34, 40 + Math.sin(t * (angry ? 14 : 4)) * 5, angry ? -64 : -58);
   });
   [[-19, 0], [-11, Math.PI], [15, Math.PI], [23, 0]].forEach(([x, phase], i) => {
     const swing = Math.sin(step + phase) * 6;
@@ -595,11 +620,11 @@ function drawCatWalking(c, t) {
   c.save();
   c.translate(-29, -37 + bob);
   c.scale(0.86, 0.86);
-  drawCatHead(c, t, 1);
+  drawCatHead(c, t, 1, angry);
   c.restore();
 }
 
-/** `cat` = { x, y, moving, dir, edge, lift, press, rollAt, size, wear, hungry } */
+/** `cat` = { x, y, moving, dir, edge, lift, press, rollAt, angryUntil, size, wear, hungry } */
 function drawCat(c, t, now, cat) {
   // Tumbuh dari titik kakinya, jadi tetap menapak di lantai
   c.save();
@@ -609,9 +634,22 @@ function drawCat(c, t, now, cat) {
   catWear = cat.wear;
   drawCatPose(c, t, now, cat);
   catWear = null;
+  if (now < (cat.angryUntil ?? 0)) {
+    const pulse = 1 + Math.sin(t * 16) * 0.12;
+    c.save();
+    c.translate(cat.x + (cat.dir < 0 ? -24 : 24), cat.y - 62);
+    c.scale(pulse, pulse);
+    strokePath(c, '#ff6b6b', 2.4, () => {
+      c.moveTo(-6, -2); c.lineTo(-2, -6); c.lineTo(2, -2);
+      c.moveTo(2, 2); c.lineTo(6, -2);
+      c.moveTo(-6, 4); c.lineTo(-2, 8);
+    });
+    c.restore();
+  }
   c.restore();
 }
 function drawCatPose(c, t, now, cat) {
+  const angry = now < (cat.angryUntil ?? 0);
   const { x, y } = cat;
   const home = !cat.moving && x === HOME.x && y === HOME.y;
   if (!home) oval(c, x, y + 1, cat.moving ? 34 : 48, cat.moving ? 8 : 12, 'rgba(0,0,0,.28)');
@@ -620,7 +658,7 @@ function drawCatPose(c, t, now, cat) {
     c.translate(x, y);
     const rise = 0.7 + 0.3 * cat.edge; // bangkit & merebah pelan
     c.scale(cat.dir < 0 ? 1 : -1, rise);
-    drawCatWalking(c, t);
+    drawCatWalking(c, t, angry);
     c.restore();
     return;
   }
@@ -659,8 +697,8 @@ function drawCatPose(c, t, now, cat) {
   }
 }
 
-/** Meja kecil dengan piringan hitam; lengannya turun saat ada lagu. */
-function drawVinyl(c, t, playing) {
+/** Meja kecil dengan piringan hitam; piringan ditaruh saat lagu dipilih & diangkat saat musik mati. */
+function drawVinyl(c, t, playing, vinylAnim, now) {
   const { x, y } = VINYL;
   oval(c, x, y + 4, 82, 10, 'rgba(0,0,0,.3)');
   for (const s of [-1, 1]) box(c, x + s * 60 - 4, y - 10, 8, 14, 2, '#3a2420');
@@ -672,19 +710,119 @@ function drawVinyl(c, t, playing) {
   box(c, x - 76, y - 53, 152, 10, 4, '#91603f');
   // Pemutar
   box(c, x - 44, y - 66, 74, 17, 4, '#c8553d');
-  oval(c, x - 12, y - 66, 29, 10, '#1d1822');
-  oval(c, x - 12, y - 66, 21, 7, '#2b2431');
-  oval(c, x - 12, y - 66, 9, 3.4, '#e0a03b');
-  if (playing) {
-    const a = t * 3.5;
-    strokePath(c, 'rgba(255,240,220,.45)', 1.5, () => { c.ellipse(x - 12, y - 66, 25, 8.4, 0, a, a + 0.7); });
-    strokePath(c, 'rgba(255,240,220,.45)', 1.5, () => { c.ellipse(x - 12, y - 66, 16, 5.4, 0, a + 3, a + 3.7); });
+  // Alas piringan (terlihat saat piringan diangkat)
+  oval(c, x - 12, y - 66, 29, 10, '#3a3140');
+  oval(c, x - 12, y - 66, 3, 1.4, '#d8d2c8');
+
+  const animAge = vinylAnim ? (now - vinylAnim.at) / 550 : 1;
+  const animActive = vinylAnim && animAge >= 0 && animAge < 1;
+  const eased = animActive ? animAge * animAge * (3 - 2 * animAge) : 1;
+  const discProgress = animActive ? (vinylAnim.put ? eased : 1 - eased) : (playing ? 1 : 0);
+
+  if (discProgress > 0.02) {
+    const dx = (x + 48) + ((x - 12) - (x + 48)) * discProgress;
+    const dy = (y - 76) + ((y - 66) - (y - 76)) * discProgress - Math.sin(discProgress * Math.PI) * 18;
+    c.save();
+    c.globalAlpha = Math.min(1, discProgress * 1.4);
+    oval(c, dx, dy, 29, 10, '#1d1822');
+    oval(c, dx, dy, 21, 7, '#2b2431');
+    oval(c, dx, dy, 9, 3.4, '#e0a03b');
+    if (playing && !animActive) {
+      const a = t * 3.5;
+      strokePath(c, 'rgba(255,240,220,.45)', 1.5, () => { c.ellipse(dx, dy, 25, 8.4, 0, a, a + 0.7); });
+      strokePath(c, 'rgba(255,240,220,.45)', 1.5, () => { c.ellipse(dx, dy, 16, 5.4, 0, a + 3, a + 3.7); });
+    }
+    c.restore();
   }
-  strokePath(c, '#d8d2c8', 2.4, () => { c.moveTo(x + 24, y - 72); c.lineTo(x + (playing ? 2 : 22), y - (playing ? 68 : 58)); });
+
+  const armDown = playing && !animActive ? 1 : animActive && vinylAnim.put ? Math.max(0, (eased - 0.55) / 0.45) : 0;
+  const armX = (x + 22) + ((x + 2) - (x + 22)) * armDown;
+  const armY = (y - 58) + ((y - 68) - (y - 58)) * armDown;
+  strokePath(c, '#d8d2c8', 2.4, () => { c.moveTo(x + 24, y - 72); c.lineTo(armX, armY); });
   oval(c, x + 24, y - 72, 3.4, 3.4, '#f4eadb');
   // Sampul piringan
   box(c, x + 42, y - 80, 24, 28, 2, '#3f8f95');
   oval(c, x + 54, y - 66, 7, 7, '#f0c27a');
+}
+
+/** Kabut semprotan air freshener di rak paling atas. */
+function drawFreshenerMist(c, t, now, freshenerUntil) {
+  if (now >= freshenerUntil) return;
+  const ax = 244;
+  const ay = 108;
+  for (let i = 0; i < 8; i++) {
+    const p = ((t * 1.8 + i * 0.125) % 1);
+    const spread = (i % 3 - 1) * 8 * p;
+    c.globalAlpha = Math.sin(p * Math.PI) * 0.7;
+    oval(c, ax + p * 34 + spread, ay - p * 22 + spread * 0.5, 3 + p * 5, 2.5 + p * 4, '#dff7f0');
+  }
+  c.globalAlpha = 1;
+}
+
+/** Gelembung udara naik di dalam galon saat efek bubble berbunyi. */
+function drawGallonBubbles(c, t, now, bubbleUntil) {
+  if (now >= bubbleUntil) return;
+  const gx = 1132;
+  for (let i = 0; i < 4; i++) {
+    const p = (t * 1.4 + i * 0.25) % 1;
+    c.globalAlpha = Math.sin(p * Math.PI) * 0.75;
+    oval(c, gx + Math.sin(p * 8 + i * 2) * 7, 222 - p * 36, 3.2 - i * 0.4, 3.2 - i * 0.4, '#e6f8ff');
+  }
+  c.globalAlpha = 1;
+}
+
+/** Animasi menuang air dari dispenser galon + loading bar kecil. */
+function drawPouringWater(c, now, waterStart, waterUntil) {
+  if (now >= waterUntil) return;
+  const gx = 1132;
+  strokePath(c, '#7ec8e3', 2.4, () => {
+    c.moveTo(gx - 6, 258);
+    c.lineTo(gx - 6, 266);
+  });
+  drawCup(c, gx - 6, 268, true, true);
+  const progress = Math.min(1, Math.max(0, (now - waterStart) / Math.max(1, waterUntil - waterStart)));
+  const bx = gx - 24;
+  const by = 164;
+  const bw = 48;
+  const bh = 7;
+  box(c, bx, by, bw, bh, 3.5, '#24182a');
+  if (progress > 0.02) box(c, bx + 1.5, by + 1.5, Math.max(3, (bw - 3) * progress), bh - 3, 2, '#7ec8e3');
+}
+
+/** Efek lampu mesin espresso menyala + aliran kopi, uap, & loading bar saat menyeduh. */
+function drawBrewing(c, t, now, brewStart, brewUntil) {
+  if (now >= brewUntil) return;
+  const m = 1296;
+  const pulse = 0.75 + Math.sin(t * 14) * 0.25;
+  glow(c, m - 21, 216, 26, '255,195,95', 0.85 * pulse);
+  oval(c, m - 27, 216, 4.5, 4.5, '#ffe082');
+  oval(c, m - 15, 216, 4.5, 4.5, '#7dff9b');
+  // Aliran kopi menetes ke cangkir di mesin
+  strokePath(c, '#4a2a1d', 2.4, () => {
+    c.moveTo(m - 9, 250);
+    c.lineTo(m - 9, 259);
+  });
+  drawCup(c, m - 9, 266, true);
+  // Uap hangat naik dari cangkir
+  for (let i = 0; i < 3; i++) {
+    const p = (t * 0.9 + i / 3) % 1;
+    c.globalAlpha = Math.sin(p * Math.PI) * 0.55;
+    strokePath(c, '#fff3df', 1.8, () => {
+      const sx = m - 9 + Math.sin(p * 6 + i * 2) * 4;
+      const sy = 254 - p * 26;
+      c.moveTo(sx, sy);
+      c.lineTo(sx - 2, sy - 6);
+    });
+  }
+  c.globalAlpha = 1;
+  // Loading bar kecil di atas mesin kopi
+  const progress = Math.min(1, Math.max(0, (now - brewStart) / Math.max(1, brewUntil - brewStart)));
+  const bx = m - 32;
+  const by = 188;
+  const bw = 64;
+  const bh = 8;
+  box(c, bx, by, bw, bh, 4, '#24182a');
+  if (progress > 0.02) box(c, bx + 1.5, by + 1.5, Math.max(4, (bw - 3) * progress), bh - 3, 2.5, '#ffc877');
 }
 
 function drawEasel(c, paint) {
@@ -776,8 +914,8 @@ function drawGuitar(c) {
 }
 
 const STAND_POSE = { x: GUITAR.x, y: GUITAR.y - 27, turn: -Math.PI / 2 + 0.06, size: 1.35 };
-// Tempat kopi muncul di mesin dan buku di rak
-const ITEM_HOME = { coffee: { x: 1290, y: 266 }, book: { x: 175, y: 252 } };
+// Tempat kopi muncul di mesin, air di galon, dan buku di rak
+const ITEM_HOME = { coffee: { x: 1290, y: 266 }, water: { x: 1132, y: 256 }, book: { x: 175, y: 252 } };
 
 function drawGuitarAt(c, { x, y, turn, size }) {
   c.save();
@@ -801,12 +939,21 @@ function drawGuitarStand(c, alpha) {
   c.globalAlpha = 1;
 }
 
-function drawCup(c, x, y, showCoffee) {
+function drawCup(c, x, y, showLiquid, water = false) {
+  if (water) {
+    box(c, x - 6, y - 8, 12, 13, 3, 'rgba(215, 242, 255, 0.78)');
+    if (showLiquid) {
+      c.fillStyle = '#7ec8e3';
+      c.fillRect(x - 5, y - 4, 10, 8);
+      oval(c, x, y - 4, 5, 1.8, '#a6dff5');
+    }
+    return;
+  }
   box(c, x - 6, y - 8, 12, 13, 3, '#fffaf0');
   c.fillStyle = '#c8453d';
   c.fillRect(x - 6, y - 4, 12, 5);
   // Saat diminum cangkirnya miring, jadi permukaan kopinya tidak terlihat
-  if (showCoffee) oval(c, x, y - 8, 6, 2.1, '#4a2a1d');
+  if (showLiquid) oval(c, x, y - 8, 6, 2.1, '#4a2a1d');
 }
 
 /** Seberapa jauh barang dari tangan: 0 = di tangan, 1 = di tempatnya. */
@@ -827,12 +974,16 @@ function drawMovingItem(c, p, now) {
   const x = mix(p.x + 14, home.x);
   const y = mix(p.y - 34, home.y) - arc;
   c.globalAlpha = Math.min(1, (1 - k) * 5); // menyatu dengan rak / mesin di ujungnya
-  if (item === 'coffee') {
-    drawCup(c, x, y, true);
+  if (item === 'coffee' || item === 'water') {
+    drawCup(c, x, y, true, item === 'water');
   } else {
-    box(c, x - 8, y - 10, 16, 20, 2, '#c05a48');
+    c.save();
+    c.translate(x, y);
+    c.rotate((1 - k) * 0.4);
+    box(c, -8, -10, 16, 20, 2, '#c05a48');
     c.fillStyle = '#f4e6cd';
-    c.fillRect(x + 5, y - 8, 2, 16);
+    c.fillRect(5, -8, 2, 16);
+    c.restore();
   }
   c.globalAlpha = 1;
 }
@@ -1181,16 +1332,19 @@ export function drawAvatar(c, p, t) {
   const swing = Math.sin(p.walk) * stride + (dancing && !p.seat ? Math.sin(t * 7) * mood : 0);
   const bob = Math.abs(Math.cos(p.walk)) * 3 * stride + Math.sin(t * 2 + p.color.charCodeAt(2)) * 0.8 * (1 - stride);
   const emote = p.emote?.type;
+  const idle = !emote && !p.moving && p.idle && t * 1000 < p.idle.until ? p.idle : null;
+  const idleKind = idle?.kind ?? null;
+  const idleAge = idle ? (t * 1000 - idle.at) / 1000 : 0;
   const kind = SEATS[p.seat]?.kind;
   // Gestur berdua; `reach` = arah ke pasangannya, diisi oleh createScene
   const touch = p.reach && (p.touch.kind === 'hold' || !p.moving) ? p.touch.kind : null;
   const cozy = touch && touch !== 'hold';
   const toward = Math.sign(p.reach?.dx ?? 0) || 1;
-  const busy = p.petting || p.itemMoving || ['wave', 'clap', 'shock', 'dance'].includes(emote) || back;
+  const busy = p.petting || p.itemMoving || ['wave', 'clap', 'shock', 'dance'].includes(emote) || Boolean(idle) || back;
   const item = busy ? null : p.item;
   const front = side || 1; // tangan yang memegang
   // Seruput: cangkir naik ke mulut, ditahan sebentar, lalu turun
-  const sipF = item === 'coffee' && p.sipAt ? (t * 1000 - p.sipAt) / SIP_MS : 1;
+  const sipF = (item === 'coffee' || item === 'water') && p.sipAt ? (t * 1000 - p.sipAt) / SIP_MS : 1;
   const sipRaw = sipF > 0 && sipF < 1 ? Math.min(1, sipF * 3.5, (1 - sipF) * 3.5) : 0;
   const sip = sipRaw * sipRaw * (3 - 2 * sipRaw);
   // Tujuan cangkir = mulut, yang ikut bergeser saat wajah menghadap samping
@@ -1198,7 +1352,9 @@ export function drawAvatar(c, p, t) {
   const cupY = -33 - sip * 13;
   const strum = p.strumUntil > t * 1000 ? Math.sin(t * 34) * 5 : 0;
   const talk = p.talk > 0.02 ? p.talk : 0; // 0-1, keras suara di voice chat
-  const nod = emote === 'nod' ? Math.abs(Math.sin(t * 7)) * 5 * mood : -talk * 1.8;
+  const nod = emote === 'nod' ? Math.abs(Math.sin(t * 7)) * 5 * mood
+    : idleKind === 'sleep_stand' || idleKind === 'sleep_sit' ? 4 + Math.sin(t * 1.8) * 2
+      : -talk * 1.8;
 
   c.save();
   if (seated) {
@@ -1212,11 +1368,22 @@ export function drawAvatar(c, p, t) {
       box(c, side > 0 ? 9 : -20, -10, 11, 22, 4, '#39344a');
     }
     if (!side) for (const s of [-1, 1]) box(c, s * 8.5 - 6, -15, 12, kind === 'bean' ? 22 : 29, 5, '#39344a');
+  } else if (idleKind === 'sleep_sit') {
+    // Duduk bersila / bersandar di lantai saat ketiduran
+    oval(c, 0, 0, 24, 7, 'rgba(0,0,0,.32)');
+    c.translate(0, 10);
+    for (const s of [-1, 1]) box(c, s > 0 ? 2 : -18, -14, 16, 10, 5, '#39344a');
   } else {
     if (p.petting) c.rotate(side * 0.1); // condong ke kucing
     oval(c, 0, 0, 21, 7, 'rgba(0,0,0,.32)');
-    box(c, -12, -18 - Math.max(0, swing) * 5, 10, 18, 4, '#39344a');
-    box(c, 2, -18 - Math.max(0, -swing) * 5, 10, 18, 4, '#39344a');
+    const legStretch = idleKind === 'stretch' ? Math.max(0, Math.sin(idleAge * 1.8)) * 5 : 0;
+    box(c, -12 - legStretch * 0.6, -18 - Math.max(0, swing) * 5, 10, 18 + legStretch * 0.4, 4, '#39344a');
+    box(c, 2 + legStretch * 0.6, -18 - Math.max(0, -swing) * 5, 10, 18 + legStretch * 0.4, 4, '#39344a');
+  }
+  if (idleKind === 'stretch') {
+    const up = Math.max(0, Math.sin(idleAge * 1.8));
+    c.translate(0, -up * 5);
+    c.scale(1 - up * 0.04, 1 + up * 0.06);
   }
   c.translate(0, -bob);
   if (touch === 'lean') c.rotate(toward * (p.touch.lead ? 0.2 : 0.06));
@@ -1294,12 +1461,21 @@ export function drawAvatar(c, p, t) {
     else if (dancing) hand = [s * 27, -52 - Math.sin(t * 7) * s * 14];
     else if (emote === 'clap') hand = [side * 6 + s * (4 + Math.abs(Math.sin(t * 11)) * 11), -38];
     else if (emote === 'shock') hand = [s * 19, -49];
-    else if (item === 'book') hand = [side * 7 + s * 11, -27];
+    else if (idleKind === 'stretch') {
+      const up = Math.max(0, Math.sin(idleAge * 1.8));
+      hand = [s * (14 + up * 10), -44 - up * 26];
+    } else if (idleKind === 'phone') {
+      hand = [side * 8 + s * 6, -34 + Math.sin(t * 4) * 0.8];
+    } else if (idleKind === 'snack') {
+      if (idleAge < 1.3) hand = s > 0 ? [18, -18] : [-15, -21];
+      else if (idleAge < 3.6) hand = [side * 4 + s * 9, -31 + (s > 0 ? Math.sin(t * 8) * 3 : 0)];
+      else hand = s > 0 ? [side * 7 + 4, hy + 10 + Math.sin(t * 9) * 2] : [-15, -21];
+    } else if (item === 'book') hand = [side * 7 + s * 11, -27];
     else if (item === 'guitar' || guitarMoving) {
       const hold = s === front ? [front * 25, -38] : [-front * 1, -26 + strum];
       hand = hold.map((v, i) => v + (hand[i] - v) * away); // tangan ikut melepas / meraih
     }
-    else if (item === 'coffee' && s === front) hand = [cupX, cupY + 3];
+    else if ((item === 'coffee' || item === 'water') && s === front) hand = [cupX, cupY + 3];
     else if (kind === 'chair') hand = [side * 21 + s * 4, -27];
     else if (seated) hand = [s * 13, -19];
     if (vrGrip) {
@@ -1340,17 +1516,31 @@ export function drawAvatar(c, p, t) {
   drawHead(c, p, hy, side, back, sway);
   if (!back) {
     const ex = side * 8;
-    const closed = cozy || sip > 0.6 || emote === 'sleepy' || (t + p.color.charCodeAt(3)) % 4.2 < 0.13;
+    const phoneMood = idleKind === 'phone' ? idle.variant : null;
+    const sleepingIdle = idleKind === 'sleep_stand' || idleKind === 'sleep_sit';
+    const closed = cozy || sip > 0.6 || emote === 'sleepy' || sleepingIdle || (t + p.color.charCodeAt(3)) % 4.2 < 0.13;
     c.strokeStyle = c.fillStyle = '#33232a';
     c.lineWidth = 1.8;
     for (const s of [-1, 1]) {
-      if (emote === 'laugh' || dancing) {
+      if (emote === 'laugh' || dancing || phoneMood === 'laugh') {
         c.beginPath();
         c.arc(ex + s * 5.5, hy + 3.5, 2.8, Math.PI + 0.2, TAU - 0.2);
         c.stroke();
-      } else if (emote === 'shock') {
+      } else if (phoneMood === 'love') {
+        c.fillStyle = '#e85d75';
+        const hx = ex + s * 5.5;
+        const cy = hy + 2;
+        c.beginPath();
+        c.arc(hx - 1.5, cy - 1, 1.8, 0, TAU);
+        c.arc(hx + 1.5, cy - 1, 1.8, 0, TAU);
+        c.moveTo(hx - 3.3, cy - 0.5);
+        c.lineTo(hx, cy + 3.2);
+        c.lineTo(hx + 3.3, cy - 0.5);
+        c.fill();
+      } else if (emote === 'shock' || phoneMood === 'shock' || phoneMood === 'lewd') {
         oval(c, ex + s * 5.5, hy + 1.5, 3.8, 4.2, '#ffffff');
         oval(c, ex + s * 5.5, hy + 1.5, 1.7, 2, '#33232a');
+        if (phoneMood === 'lewd') oval(c, ex + s * 8.5, hy + 5.5, 3.4, 1.8, 'rgba(242,100,115,.55)');
       } else if (closed) {
         c.beginPath();
         c.arc(ex + s * 5.5, hy + 1.5, 2.6, 0.2, Math.PI - 0.2);
@@ -1362,13 +1552,24 @@ export function drawAvatar(c, p, t) {
       if (p.gender === 'l') strokePath(c, '#3c2a2c', 1.7, () => { c.moveTo(ex + s * 3.4, hy - 2.6); c.lineTo(ex + s * 7.6, hy - 2.9); });
       oval(c, ex + s * 9, hy + 7.5, 2.8, 1.7, 'rgba(225,110,100,.45)');
     }
-    if (emote === 'laugh' || dancing) {
+    if (emote === 'laugh' || dancing || phoneMood === 'laugh') {
       c.beginPath();
       c.arc(ex, hy + 6.5, 4, 0, Math.PI);
       c.fillStyle = '#8f3a3a';
       c.fill();
-    } else if (emote === 'shock') oval(c, ex, hy + 9, 2.4, 3, '#8f3a3a');
-    else if (talk && sip < 0.3) oval(c, ex, hy + 8.6, 2.5 + talk * 0.9, 0.9 + talk * 3, '#8f3a3a');
+    } else if (phoneMood === 'lewd') {
+      oval(c, ex, hy + 8.5, 2.8, 2.6, '#d95b72');
+      oval(c, ex + 1, hy + 10.5, 1.5, 2.2, '#ff8fa3');
+    } else if (emote === 'shock' || phoneMood === 'shock') oval(c, ex, hy + 9, 2.4, 3, '#8f3a3a');
+    else if (phoneMood === 'love') {
+      oval(c, ex - 8, hy + 5.5, 3.2, 1.8, 'rgba(242,100,115,.5)');
+      oval(c, ex + 8, hy + 5.5, 3.2, 1.8, 'rgba(242,100,115,.5)');
+      c.beginPath();
+      c.arc(ex, hy + 6.5, 3.2, 0.2, Math.PI - 0.2);
+      c.stroke();
+    } else if (idleKind === 'snack' && idleAge >= 3.6) {
+      oval(c, ex, hy + 8, 2.4 + Math.sin(t * 14) * 1.1, 1.6 + Math.abs(Math.sin(t * 14)) * 1.4, '#8f3a3a');
+    } else if (talk && sip < 0.3) oval(c, ex, hy + 8.6, 2.5 + talk * 0.9, 0.9 + talk * 3, '#8f3a3a');
     else {
       c.beginPath();
       c.arc(ex, hy + 6.5, 2.4, 0.3, Math.PI - 0.3);
@@ -1379,15 +1580,68 @@ export function drawAvatar(c, p, t) {
     drawVrGoggles(c, { x: vrX, y: vrY, hy, back, alpha: smooth((vr - 0.08) / 0.14), strap: smooth((vr - 0.62) / 0.18), t });
     for (const [s, hand] of raised) drawArm(s, hand);
   }
-  if (item === 'coffee') {
+  if (item === 'coffee' || item === 'water') {
     const cx = cupX;
     const cy = cupY;
-    drawCup(c, cx, cy, sip < 0.5);
+    drawCup(c, cx, cy, sip < 0.5, item === 'water');
     strokePath(c, '#efc6a2', 5, () => { c.moveTo(cx - 3, cy + 2); c.lineTo(cx + 3, cy + 2); });
-    strokePath(c, 'rgba(255,245,230,.45)', 1.4, () => {
-      c.moveTo(cx, cy - 11);
-      c.quadraticCurveTo(cx + 3 * Math.sin(t * 2), cy - 15, cx, cy - 20);
-    });
+    if (item === 'coffee') {
+      strokePath(c, 'rgba(255,245,230,.45)', 1.4, () => {
+        c.moveTo(cx, cy - 11);
+        c.quadraticCurveTo(cx + 3 * Math.sin(t * 2), cy - 15, cx, cy - 20);
+      });
+    }
+  }
+  if (idleKind === 'phone' && !back) {
+    const px = side * 8;
+    const py = -35 + Math.sin(t * 4) * 0.8;
+    box(c, px - 5, py - 8, 10, 15, 2, '#2b2431');
+    box(c, px - 4, py - 7, 8, 12, 1, '#9de3ff');
+    glow(c, px, py - 2, 16, '150,225,255', 0.35);
+  }
+  if (idleKind === 'snack' && !back) {
+    const sx = idleAge < 1.3 ? 17 : idleAge < 3.6 ? side * 4 + 4 : side * 7 + 4;
+    const sy = idleAge < 1.3 ? -19 : idleAge < 3.6 ? -33 : hy + 10;
+    const peeled = idleAge >= 2.2;
+    const eating = idleAge >= 3.6;
+    const remain = eating ? Math.max(0.15, 1 - (idleAge - 3.6) / 3.8) : 1;
+    c.save();
+    c.translate(sx, sy);
+    c.scale(remain, remain);
+    if (idle.variant === 'banana') {
+      strokePath(c, '#ffe066', 4.5, () => { c.moveTo(-2, 4); c.quadraticCurveTo(3, -3, 1, -10); });
+      if (peeled) {
+        strokePath(c, '#e6b830', 2.2, () => {
+          c.moveTo(0, -3); c.quadraticCurveTo(-6, -1, -7, 4);
+          c.moveTo(1, -3); c.quadraticCurveTo(7, -1, 8, 4);
+        });
+      }
+    } else if (idle.variant === 'snicker') {
+      box(c, -4, -9, 8, 14, 2, '#6b3e26');
+      if (!peeled) box(c, -4.5, -5, 9, 10, 1.5, '#c8453d');
+      else box(c, -4.5, 0, 9, 6, 1.5, '#c8453d');
+    } else {
+      strokePath(c, '#f4eadb', 1.8, () => { c.moveTo(0, 7); c.lineTo(0, -2); });
+      oval(c, 0, -5, 4.8, 4.8, peeled ? '#ff6b8b' : 'rgba(255,255,255,.75)');
+    }
+    c.restore();
+  }
+  if ((idleKind === 'sleep_stand' || idleKind === 'sleep_sit') && !back) {
+    // Bubble keluar dari hidung membesar-mengecil
+    const bSize = 3.5 + Math.abs(Math.sin(t * 2.1)) * 4.5;
+    oval(c, ex + side * 2 + 2, hy + 5.5, bSize, bSize * 0.9, 'rgba(205, 238, 255, 0.72)');
+    oval(c, ex + side * 2 + 1, hy + 4.5, bSize * 0.35, bSize * 0.35, 'rgba(255, 255, 255, 0.85)');
+  }
+  if (idleKind === 'sleep_stand' || idleKind === 'sleep_sit') {
+    c.fillStyle = 'rgba(255,240,220,.85)';
+    for (let i = 0; i < 3; i++) {
+      const p = (t * 0.45 + i * 0.33) % 1;
+      c.globalAlpha = Math.sin(p * Math.PI);
+      c.font = `700 ${11 + p * 6}px ${FONT}`;
+      c.textAlign = 'center';
+      c.fillText('z', 14 + i * 7 + Math.sin(p * 4) * 3, hy - 14 - p * 26);
+    }
+    c.globalAlpha = 1;
   }
   // Gelombang suara di samping kepala, supaya terlihat juga dari belakang
   if (p.speaking) {
@@ -1538,9 +1792,16 @@ export function createScene(canvas) {
   }));
   const hearts = [];
   let sky = { from: 'night', to: 'night', mix: 0, daylight: 0, rain: 1 };
+  let brewStart = 0;
+  let brewUntil = 0;
+  let waterStart = 0;
+  let waterUntil = 0;
+  let bubbleUntil = 0;
+  let freshenerUntil = 0;
+  let vinylAnim = null;
   let musicUntil = 0; // kotak musik hadiah sedang main
   let catRoute = null;
-  const cat = { x: HOME.x, y: HOME.y, moving: false, dir: -1, edge: 1, lift: 0, awakeUntil: 0, rollAt: -1e6, press: 0 };
+  const cat = { x: HOME.x, y: HOME.y, moving: false, dir: -1, edge: 1, lift: 0, awakeUntil: 0, rollAt: -1e6, angryUntil: 0, press: 0 };
   Object.assign(cat, { size: CAT_LEVELS[0].size, wear: null, hungry: false });
   let film = 0; // 0-1: bioskop sofa menyala
   let slow = 0; // 0-1: ada yang sedang berdansa
@@ -1729,18 +1990,42 @@ export function createScene(canvas) {
     bulbs.forEach((b, i) => oval(c, b.x, b.y + 4, 4.2, 5.4, Math.sin(t * 0.9 + i * 2) > -0.6 ? '#ffd28a' : '#e8ab62'));
   }
 
+  const noteImgs = new Map();
+  function noteImage(id) {
+    let entry = noteImgs.get(id);
+    if (!entry) {
+      const img = new Image();
+      entry = { img, ready: false };
+      img.onload = () => { entry.ready = true; };
+      img.src = `/photos/${id}`;
+      noteImgs.set(id, entry);
+    }
+    return entry.ready ? entry.img : null;
+  }
+
   function drawNotes(notes) {
     notes.forEach((n, i) => {
-      const nx = BOARD.x + 21 + (i % 5) * 37;
-      const ny = BOARD.y + 20 + Math.floor(i / 5) * 32;
+      const px = typeof n.x === 'number' ? n.x : (i % 3) * 31 + 3;
+      const py = typeof n.y === 'number' ? n.y : (Math.floor(i / 3) % 3) * 30 + 4;
+      const pw = typeof n.w === 'number' ? n.w : 24;
+      const nw = Math.max(18, (pw / 100) * BOARD.w);
+      const nh = n.photo ? nw * 0.88 : nw * 0.72;
+      const nx = Math.min(BOARD.x + BOARD.w - nw / 2, Math.max(BOARD.x + nw / 2, BOARD.x + (px / 100) * BOARD.w + nw / 2));
+      const ny = Math.min(BOARD.y + BOARD.h - nh / 2, Math.max(BOARD.y + nh / 2, BOARD.y + (py / 100) * BOARD.h + nh / 2));
       c.save();
       c.translate(nx, ny);
       c.rotate((((n.id * 37) % 11) - 5) * 0.022);
-      box(c, -14, -12, 28, 25, 1.5, n.color);
-      c.fillStyle = 'rgba(60,40,40,.45)';
-      const rows = Math.min(3, Math.ceil(n.text.length / 14));
-      for (let r = 0; r < rows; r++) c.fillRect(-10, -4 + r * 5, r === rows - 1 ? 12 : 20, 1.6);
-      oval(c, 0, -10, 2.4, 2.4, '#c8453d');
+      box(c, -nw / 2, -nh / 2, nw, nh, 1.5, n.color);
+      const pic = n.photo ? noteImage(n.photo) : null;
+      if (pic) {
+        c.drawImage(pic, -nw / 2 + 3, -nh / 2 + 5, nw - 6, nh - 9);
+      } else if (n.text) {
+        c.fillStyle = 'rgba(60,40,40,.45)';
+        const rows = Math.min(3, Math.ceil(n.text.length / 14));
+        const lineW = Math.max(8, nw - 8);
+        for (let r = 0; r < rows; r++) c.fillRect(-nw / 2 + 4, -nh / 2 + 8 + r * 5, r === rows - 1 ? lineW * 0.6 : lineW, 1.6);
+      }
+      oval(c, 0, -nh / 2 + 2.5, 2.4, 2.4, '#c8453d');
       c.restore();
     });
   }
@@ -1900,9 +2185,15 @@ export function createScene(canvas) {
     if (size < 0.02) return;
     const h = Math.min(1, (now - look.hairAt) / 450);
     const boing = Math.sin(h * Math.PI * 3) * 0.09 * (1 - h);
+    const seatAge = look.pose && p.seatAt ? (now - p.seatAt) / 420 : 1;
+    const seatBounce = seatAge >= 0 && seatAge < 1 ? Math.sin(seatAge * Math.PI) : 0;
+    const isBean = look.pose && SEATS[look.pose]?.kind === 'bean';
     c.save();
-    c.translate(look.x, look.y - look.rise);
-    c.scale(size * (1 - boing), size * (1 + boing));
+    c.translate(look.x, look.y - look.rise + seatBounce * (isBean ? 7 : -5));
+    c.scale(
+      size * (1 - boing) * (1 + seatBounce * (isBean ? 0.14 : 0.06)),
+      size * (1 + boing) * (1 - seatBounce * (isBean ? 0.14 : 0.06)),
+    );
     const other = p.touch && look.goneAt === null && looks.get(p.touch.with);
     const reach = other ? { dx: other.x - look.x, dy: other.y - look.y } : null;
     drawAvatar(c, { ...p, seat: look.pose, dir: look.dir, arms: look.arms, reach }, t);
@@ -1963,12 +2254,16 @@ export function createScene(canvas) {
       (originY() - view.camY * view.scale) * view.dpr);
 
     c.drawImage(base, 0, 0, W, DRAW_H);
+    drawBrewing(c, t, now, brewStart, brewUntil);
+    drawPouringWater(c, now, waterStart, waterUntil);
+    drawGallonBubbles(c, t, now, bubbleUntil);
+    drawFreshenerMist(c, t, now, freshenerUntil);
     drawWindow(dt, t);
     if (gifts.has('clock')) drawTowerPainting(c);
     drawClock(c);
     drawStringLights(t);
     drawNotes(s.notes);
-    drawCalendar(c, us.left, us.party.length > 0);
+    drawCalendar(c, us.left, us.party.length > 0, us.holiday);
     if (us.party.length) drawPartyWall(c, t, us.party);
     if (gifts.has('music')) drawMusicBox(c, t, now < musicUntil);
 
@@ -1998,7 +2293,7 @@ export function createScene(canvas) {
       { y: DESK.y, draw: () => drawDesk(c, t, us.desk, { letter: us.letter, parcel: us.parcel, party: us.party.length > 0 }) },
       { y: BOWL_AT.y, draw: () => drawBowl(c, us.cat.bowl) },
       ...(us.party.length ? partyItems(c, t) : []),
-      { y: VINYL.y, draw: () => drawVinyl(c, t, s.playing) },
+      { y: VINYL.y, draw: () => drawVinyl(c, t, s.playing, vinylAnim, now) },
       { y: EASEL.y, draw: () => drawEasel(c, s.paint) },
       { y: cat.y + 15, draw: () => { drawCat(c, t, now, cat); for (const p of petters) drawPetArm(c, p, t, cat); } },
       { y: 768, draw: () => drawPlant(c, 1346, 768, 1.3, t, 2) },
@@ -2030,7 +2325,13 @@ export function createScene(canvas) {
     for (const h of s.hints) drawHint(c, h, labelScale, min, max);
   }
 
-  function petCat(now, roll) {
+  function petCat(now, roll, angry = false) {
+    if (angry) {
+      cat.angryUntil = now + 3500;
+      cat.rollAt = -ROLL_MS;
+      cat.awakeUntil = Math.max(cat.awakeUntil, now + 3500);
+      return;
+    }
     if (roll && now - cat.rollAt > ROLL_MS) cat.rollAt = now;
     const rolling = now - cat.rollAt < ROLL_MS;
     cat.awakeUntil = Math.max(cat.awakeUntil, rolling ? cat.rollAt + ROLL_MS + 1500 : now + 2800);
@@ -2064,5 +2365,5 @@ export function createScene(canvas) {
     }
   }
 
-  return { view, resize, render, toWorld, panBy, stopPan: () => { pan = null; }, petCat, burst, strum, setCat, playMusicBox: (ms) => { musicUntil = performance.now() + ms; }, catWalking: () => cat.moving };
+  return { view, resize, render, toWorld, panBy, stopPan: () => { pan = null; }, petCat, burst, strum, setCat, brewCoffee: (now, duration = 24000) => { brewStart = now; brewUntil = now + duration; }, pourWater: (now, duration = 1000) => { waterStart = now; waterUntil = now + duration; }, gallonBubble: (now) => { bubbleUntil = now + 1000; }, sprayFreshener: (now, duration = 1000) => { freshenerUntil = now + duration; }, vinylAction: (put, now) => { vinylAnim = { put, at: now }; }, playMusicBox: (ms) => { musicUntil = performance.now() + ms; }, catWalking: () => cat.moving };
 }

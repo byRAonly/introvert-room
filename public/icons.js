@@ -46,6 +46,9 @@ export const ICONS = {
   play: 'M7 4.500v15l12-7.500z',
   pause: 'M8 5v14M16 5v14',
   photo: 'M3 6h18v14H3zM3 17l5-5 4 4 3.5-3.5L21 18M9 10a1.3 1.3 0 1 1-2.6 0A1.3 1.3 0 0 1 9 10',
+  ttt: 'M4 9h16M4 15h16M9 4v16M15 4v16',
+  puzzle: 'M4 7h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4H4v-4a2 2 0 1 0 0-4z',
+  bricks: 'M4 13h7v6H4zM13 13h7v6h-7zM8.5 5h7v6h-7z',
 };
 
 export const iconSvg = (name) =>

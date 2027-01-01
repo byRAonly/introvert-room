@@ -44,6 +44,16 @@
           <label for="password" id="passwordLabel"></label>
           <input id="password" type="password" maxlength="64">
         </div>
+        <div id="explicitField" class="explicit-row" hidden>
+          <label class="explicit-check">
+            <input id="explicit" type="checkbox">
+            <span>Explicit Room</span>
+          </label>
+          <span class="help-wrap">
+            <button type="button" id="explicitHelp" class="help-dot" aria-label="Penjelasan Explicit Room" aria-expanded="false" aria-controls="explicitHint">?</button>
+            <span id="explicitHint" class="help-bubble" role="tooltip" hidden>Ruangan ini memperbolehkan penggunaan kata kasar tanpa disensor.</span>
+          </span>
+        </div>
 
         <label for="name">Nama panggilan</label>
         <input id="name" maxlength="16" autocomplete="nickname" placeholder="Mis. Rara" required>
@@ -158,11 +168,10 @@
         <div class="held" id="held" hidden>
           <button id="dropBtn" class="pill" hidden></button>
           <button id="sipBtn" class="act" hidden>Seruput kopi</button>
+          <div id="guitarTones" role="group" aria-label="Suara gitar" hidden></div>
           <div id="chords" role="group" aria-label="Petik gitar" hidden></div>
           <button id="questBtn" class="act" hidden>Ikut ke balik jam</button>
-          <button id="gameBtn" class="pill" hidden>Tic-tac-toe</button>
-          <button id="puzzleBtn" class="pill" hidden>Puzzle</button>
-          <button id="bricksBtn" class="pill" hidden>Rakit balok</button>
+          <button id="playMenuBtn" class="act play-main" hidden>MAIN!</button>
           <button id="touchEnd" class="pill" hidden></button>
           <button id="leanBtn" class="pill" hidden>Bersandar</button>
           <button id="filmBtn" class="pill" hidden>Nonton bareng</button>
@@ -197,13 +206,42 @@
     <ul id="notesList"></ul>
     <form id="noteForm">
       <label for="noteText">Tempel catatan baru</label>
-      <textarea id="noteText" maxlength="120" rows="2" placeholder="Maks. 120 karakter"></textarea>
-      <div class="note-actions">
-        <div id="noteColors" role="group" aria-label="Warna kertas"></div>
-        <button class="primary">Tempel</button>
+      <textarea id="noteText" maxlength="120" rows="2" placeholder="Maks. 120 karakter (opsional jika ada gambar)"></textarea>
+      <div id="notePhotoPreview" class="note-photo-preview" hidden>
+        <img id="notePhotoImg" alt="Pratinjau gambar catatan">
+        <button type="button" id="notePhotoClear" class="icon plain" data-icon="close" aria-label="Hapus gambar"></button>
       </div>
-      <p class="hint">Papan memuat 20 catatan. Setelah penuh, yang paling lama dilepas.</p>
+      <div class="note-actions">
+        <div class="note-left-tools">
+          <div id="noteColors" role="group" aria-label="Warna kertas"></div>
+          <input id="notePhotoFile" type="file" accept="image/*" hidden>
+          <button type="button" id="notePhotoBtn" class="soft note-photo-btn" title="Sisipkan gambar"><i data-icon="photo"></i><span>Gambar</span></button>
+        </div>
+        <button id="noteSubmitBtn" class="primary">Tempel</button>
+      </div>
+      <p class="hint">Seret catatan untuk mengatur posisinya. Papan memuat 20 catatan.</p>
     </form>
+  </dialog>
+
+  <dialog id="tableGamesDialog" aria-labelledby="tableGamesTitle">
+    <header>
+      <h2 id="tableGamesTitle">Main di meja</h2>
+      <button class="icon plain" data-close data-icon="close" aria-label="Tutup pilihan permainan"></button>
+    </header>
+    <div class="table-games">
+      <button id="gameBtn" class="table-game-btn" hidden>
+        <span class="game-ico" data-icon="ttt"></span>
+        <span class="game-label">Tic-tac-toe</span>
+      </button>
+      <button id="puzzleBtn" class="table-game-btn" hidden>
+        <span class="game-ico" data-icon="puzzle"></span>
+        <span class="game-label">Puzzle</span>
+      </button>
+      <button id="bricksBtn" class="table-game-btn" hidden>
+        <span class="game-ico" data-icon="bricks"></span>
+        <span class="game-label">Rakit balok</span>
+      </button>
+    </div>
   </dialog>
 
   <dialog id="gameDialog" aria-labelledby="gameTitle">
@@ -237,7 +275,13 @@
 
   <dialog id="peopleDialog" aria-labelledby="peopleTitle">
     <header>
-      <h2 id="peopleTitle">Di ruangan ini</h2>
+      <div class="title-row">
+        <h2 id="peopleTitle">Di ruangan ini</h2>
+        <span id="explicitBadge" class="explicit-badge" title="Explicit Room: kata kasar diperbolehkan" hidden>
+          <span class="explicit-age" aria-hidden="true">18+</span>
+          <span>Explicit</span>
+        </span>
+      </div>
       <button class="icon plain" data-close data-icon="close" aria-label="Tutup daftar orang"></button>
     </header>
     <ul id="peopleList"></ul>
@@ -483,8 +527,27 @@
       <h2 id="usTitle">Kita berdua</h2>
       <button class="icon plain" data-close data-icon="close" aria-label="Tutup"></button>
     </header>
+    <div id="usTabs" class="us-tabs" role="tablist" aria-label="Navigasi Kalender dan Kita berdua">
+      <button type="button" id="tabCalendar" class="us-tab" aria-pressed="false">Kalender</button>
+      <button type="button" id="tabUs" class="us-tab" aria-pressed="true">Kita berdua</button>
+    </div>
     <p id="usStatus" role="status" hidden></p>
     <div id="usPages">
+      <section data-page="calendar" hidden>
+        <div id="realCalendar" class="real-cal">
+          <div class="cal-head">
+            <button type="button" id="calPrev" class="soft cal-nav" aria-label="Bulan sebelumnya">‹</button>
+            <b id="calTitle"></b>
+            <button type="button" id="calToday" class="soft cal-today">Hari ini</button>
+            <button type="button" id="calNext" class="soft cal-nav" aria-label="Bulan berikutnya">›</button>
+          </div>
+          <div class="cal-weekdays" aria-hidden="true">
+            <span>Min</span><span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span>
+          </div>
+          <div id="calGrid" class="cal-grid"></div>
+          <ul id="calHolidays" class="cal-holidays"></ul>
+        </div>
+      </section>
       <section data-page="home">
         <div id="usPair"></div>
         <div id="usTouch" class="us-row" role="group" aria-label="Lakukan berdua" hidden></div>

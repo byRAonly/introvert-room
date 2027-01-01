@@ -523,7 +523,7 @@ export function attachCouple({ io, save, fail, cleanText, broadcast, moveCat, st
     /* Hari spesial */
 
     onMate('day_add', [1, 5], (data, _player, room, couple) => {
-      const name = cleanText(data.name, US.dayName); // tampil di spanduk untuk semua orang
+      const name = cleanText(data.name, US.dayName, room.explicit); // tampil di spanduk untuk semua orang
       if (!name) return fail('invalid', 'Beri nama harinya dulu.');
       const { y, m, d } = data;
       if (!realDate(y ?? 2000, m, d)) return fail('invalid', 'Tanggalnya belum benar.');
@@ -617,7 +617,7 @@ export function attachCouple({ io, save, fail, cleanText, broadcast, moveCat, st
       return undefined;
     });
     onPlayer('cat_name', [0.5, 4], (data, player, room) => {
-      const name = cleanText(data.name, US.catName);
+      const name = cleanText(data.name, US.catName, room.explicit);
       if (!name) return fail('invalid', 'Namanya masih kosong.');
       if (catData(room).name === name) return undefined;
       catData(room).name = name;
@@ -669,7 +669,7 @@ export function attachCouple({ io, save, fail, cleanText, broadcast, moveCat, st
     });
     onFilm('film_title', [1, 5], (data, _player, room) => {
       const film = room.saved.films?.find((f) => f.v === data.v);
-      const title = cleanText(data.title, 80);
+      const title = cleanText(data.title, 80, room.explicit);
       if (!film || film.title || !title) return;
       film.title = title;
       save(room);

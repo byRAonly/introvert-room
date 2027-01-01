@@ -453,37 +453,166 @@ const CHORD_NOTES = {
   Am: [45, 52, 57, 60, 64],
   Bm: [47, 54, 59, 62, 66],
 };
-const strings = new Map();
+const GUITAR_TONES = ['acoustic', 'rock', 'jazz'];
+const GUITAR_SAMPLES = [
+  [40, 'E2'], [43, 'G2'], [46, 'Bb2'], [49, 'Db3'], [52, 'E3'],
+  [55, 'G3'], [58, 'Bb3'], [61, 'Db4'], [64, 'E4'], [67, 'G4'],
+];
+const guitarBuffers = new Map(); // `${tone}:${note}` -> AudioBuffer
+const guitarLoads = new Map(); // tone -> Promise
+let activeChordOut = null;
 
-/** Suara senar petik (Karplus-Strong): derau pendek yang diputar ulang sambil dihaluskan. */
-function stringBuffer(midi) {
-  if (!strings.has(midi)) {
-    const buffer = ctx.createBuffer(1, Math.round(ctx.sampleRate * 2.2), ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    const period = Math.round(ctx.sampleRate / freq(midi));
-    let prev = 0;
-    for (let i = 0; i < data.length; i++) {
-      if (i < period) prev = data[i] = (Math.random() * 2 - 1) * 0.45 + prev * 0.55;
-      else data[i] = 0.4975 * (data[i - period] + data[Math.max(0, i - period - 1)]);
+function nearestSample(midi) {
+  let best = GUITAR_SAMPLES[0];
+  let bestDiff = Math.abs(midi - best[0]);
+  for (const s of GUITAR_SAMPLES) {
+    const diff = Math.abs(midi - s[0]);
+    if (diff < bestDiff) {
+      best = s;
+      bestDiff = diff;
     }
-    strings.set(midi, buffer);
   }
-  return strings.get(midi);
+  return best;
 }
 
-export function playChord(name) {
+/** Muat sample gitar asli (FluidR3_GM) di latar belakang agar petikan instan tanpa jeda. */
+export function preloadGuitar(tone = 'acoustic') {
+  const mode = GUITAR_TONES.includes(tone) ? tone : 'acoustic';
+  if (guitarLoads.has(mode)) return guitarLoads.get(mode);
+  context();
+  const job = Promise.all(GUITAR_SAMPLES.map(async ([, note]) => {
+    const key = `${mode}:${note}`;
+    if (guitarBuffers.has(key)) return;
+    try {
+      const res = await fetch(`/sfx/guitar/${mode}/${note}.mp3`);
+      if (!res.ok) return;
+      const buf = await res.arrayBuffer();
+      guitarBuffers.set(key, await ctx.decodeAudioData(buf));
+    } catch { /* abaikan jika gagal */ }
+  }));
+  guitarLoads.set(mode, job);
+  return job;
+}
+
+export async function playChord(name, tone = 'acoustic') {
+  if (!effectsOn || !CHORD_NOTES[name]) return;
+  context();
+  const mode = GUITAR_TONES.includes(tone) ? tone : 'acoustic';
+  await preloadGuitar(mode);
+  if (!effectsOn) return;
+
+  const now = ctx.currentTime;
+  // Redam chord sebelumnya dengan halus seperti tangan kiri berpindah fret
+  if (activeChordOut) {
+    const prev = activeChordOut;
+    try {
+      prev.gain.cancelScheduledValues(now);
+      prev.gain.setValueAtTime(prev.gain.value, now);
+      prev.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    } catch { /* sudah terputus */ }
+  }
+
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14;
+  comp.ratio.value = 3;
+  comp.connect(ctx.destination);
+
+  const level = mode === 'rock' ? 0.55 : mode === 'jazz' ? 0.72 : 0.75;
+  const out = gainNode(level, comp);
+  activeChordOut = out;
+
+  const notes = CHORD_NOTES[name];
+  const gap = mode === 'rock' ? 0.015 : mode === 'jazz' ? 0.028 : 0.022;
+  const tail = mode === 'rock' ? 2.8 : 2.5;
+  out.gain.setValueAtTime(level, now);
+  out.gain.setValueAtTime(level, now + tail - 0.35);
+  out.gain.exponentialRampToValueAtTime(0.001, now + tail);
+
+  let last = null;
+  notes.forEach((midi, i) => {
+    const [baseMidi, noteName] = nearestSample(midi);
+    const buffer = guitarBuffers.get(`${mode}:${noteName}`);
+    if (!buffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = 2 ** ((midi - baseMidi) / 12);
+    const stringGain = gainNode(0.85 + (i / notes.length) * 0.2, out);
+    src.connect(stringGain);
+    const jitter = (Math.random() - 0.5) * 0.006;
+    const startAt = Math.max(now, now + 0.01 + i * gap + jitter);
+    src.start(startAt);
+    src.stop(startAt + tail);
+    last = src;
+  });
+  if (last) {
+    last.onended = () => {
+      if (activeChordOut === out) activeChordOut = null;
+      out.disconnect();
+      comp.disconnect();
+    };
+  }
+}
+
+/** Mainkan tab "Setem" di 4/4 90 BPM (C: A3 - D2 - A3 - D2/3 - D2 - A3 - D0). */
+export async function playTuneTab(tone = 'acoustic') {
   if (!effectsOn) return;
   context();
-  const out = gainNode(0.2, ctx.destination);
-  const tone = filterNode('lowpass', 2600, out);
-  let last;
-  CHORD_NOTES[name].forEach((midi, i) => {
-    last = ctx.createBufferSource();
-    last.buffer = stringBuffer(midi);
-    last.connect(tone);
-    last.start(ctx.currentTime + 0.01 + i * 0.026);
-  });
-  last.onended = () => out.disconnect();
+  const mode = GUITAR_TONES.includes(tone) ? tone : 'acoustic';
+  await preloadGuitar(mode);
+  if (!effectsOn) return;
+
+  const now = ctx.currentTime + 0.03;
+  const beat = 60 / 90; // 90 BPM
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14;
+  comp.ratio.value = 3;
+  comp.connect(ctx.destination);
+
+  const level = mode === 'rock' ? 0.6 : mode === 'jazz' ? 0.78 : 0.82;
+  const out = gainNode(level, comp);
+
+  // [beatOffset, midi, slideToMidi?, durationBeats]
+  const tab = [
+    [0.0, 48, null, 1.0], // A-3
+    [0.5, 52, null, 0.9], // D-2
+    [1.0, 48, null, 1.2], // A-3
+    [1.5, 52, 53, 1.05],  // D-2/3 (slide E3 -> F3)
+    [2.5, 52, null, 0.95], // D-2
+    [3.0, 48, null, 1.1], // A-3
+    [3.5, 50, null, 1.8], // D-0
+  ];
+
+  let last = null;
+  for (const [offset, midi, slideTo, durBeats] of tab) {
+    const [baseMidi, noteName] = nearestSample(midi);
+    const buffer = guitarBuffers.get(`${mode}:${noteName}`);
+    if (!buffer) continue;
+    const startAt = now + offset * beat;
+    const dur = durBeats * beat;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const rate = 2 ** ((midi - baseMidi) / 12);
+    src.playbackRate.setValueAtTime(rate, startAt);
+    if (slideTo !== null) {
+      const targetRate = 2 ** ((slideTo - baseMidi) / 12);
+      src.playbackRate.setValueAtTime(rate, startAt + 0.04);
+      src.playbackRate.exponentialRampToValueAtTime(targetRate, startAt + 0.16);
+    }
+    const g = gainNode(1, out);
+    g.gain.setValueAtTime(1, startAt);
+    g.gain.setValueAtTime(1, startAt + Math.max(0.05, dur - 0.12));
+    g.gain.exponentialRampToValueAtTime(0.001, startAt + dur);
+    src.connect(g);
+    src.start(startAt);
+    src.stop(startAt + dur + 0.02);
+    last = src;
+  }
+  if (last) {
+    last.onended = () => {
+      out.disconnect();
+      comp.disconnect();
+    };
+  }
 }
 
 /** Bunyi pelan untuk pesan baru saat tab tidak sedang dilihat. */
@@ -540,6 +669,39 @@ export function brawlSound(kind) {
 export function snap(done) {
   if (!effectsOn) return;
   bell(done ? [72, 76, 79, 84] : [76], done ? 0.13 : 0, 0.05);
+}
+
+let lastBrushAt = 0;
+/** Suara halus goresan pensil di atas kertas sketsa. */
+export function brushStroke(width = 4) {
+  if (!effectsOn) return;
+  context();
+  const now = ctx.currentTime;
+  if (now - lastBrushAt < 0.055) return;
+  lastBrushAt = now;
+
+  // Amplop dengan sedikit tekstur butiran kertas (sketchbook grain)
+  const out = gainNode(0, ctx.destination);
+  out.gain.setValueAtTime(0, now);
+  out.gain.linearRampToValueAtTime(0.065, now + 0.006);
+  out.gain.linearRampToValueAtTime(0.035, now + 0.035);
+  out.gain.linearRampToValueAtTime(0.05, now + 0.055);
+  out.gain.exponentialRampToValueAtTime(0.0005, now + 0.09);
+
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.playbackRate.value = 1.05 + Math.random() * 0.35;
+
+  // Lapisan gesekan pensil (mid-high) + butiran halus kertas (highpass)
+  const bodyCenter = Math.max(1400, 2600 - width * 45);
+  const body = filterNode('bandpass', bodyCenter, out, 1.4);
+  const grit = gainNode(0.45, out);
+  const crisp = filterNode('highpass', 3200, grit, 0.7);
+  src.connect(body);
+  src.connect(crisp);
+
+  src.start(now, Math.random() * 0.8, 0.095);
+  src.onended = () => out.disconnect();
 }
 
 export function ping() {
@@ -599,4 +761,215 @@ export function purr(long) {
 /** Dipanggil saat tab aktif lagi / layar diketuk, supaya suara lanjut di iOS. */
 export function wakeAudio() {
   if (ctx && ctx.state !== 'running') ctx.resume();
+}
+
+/** Suara duduk: empuk untuk bean bag, ketukan ringan untuk kursi. */
+export function sitSound(kind) {
+  if (!effectsOn) return;
+  context();
+  const now = ctx.currentTime;
+  if (kind === 'bean') {
+    const g = gainNode(0, ctx.destination);
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(0.95, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    src.connect(filterNode('bandpass', 950, g, 0.6));
+    src.start(now, Math.random() * 0.5, 0.3);
+    src.onended = () => g.disconnect();
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.22);
+    const og = gainNode(0, ctx.destination);
+    og.gain.setValueAtTime(0, now);
+    og.gain.linearRampToValueAtTime(0.85, now + 0.02);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(og);
+    osc.start(now);
+    osc.stop(now + 0.25);
+    osc.onended = () => og.disconnect();
+  } else {
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(130, now + 0.13);
+    const g = gainNode(0, ctx.destination);
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(0.9, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(g);
+    osc.start(now);
+    osc.stop(now + 0.16);
+    osc.onended = () => g.disconnect();
+
+    const ng = gainNode(0, ctx.destination);
+    ng.gain.setValueAtTime(0, now);
+    ng.gain.linearRampToValueAtTime(0.85, now + 0.006);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    src.connect(filterNode('bandpass', 1200, ng, 0.8));
+    src.start(now, Math.random() * 0.5, 0.1);
+    src.onended = () => ng.disconnect();
+  }
+}
+
+/** Suara mengambil buku: gesekan halaman tipis. */
+export function bookSound() {
+  if (!effectsOn) return;
+  context();
+  const now = ctx.currentTime;
+  [0, 0.07].forEach((offset, i) => {
+    const at = now + offset;
+    const g = gainNode(0, ctx.destination);
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(0.65, at + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, at + 0.1);
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    src.connect(filterNode('bandpass', i ? 2800 : 2000, g, 1.1));
+    src.start(at, Math.random() * 0.6, 0.105);
+    src.onended = () => g.disconnect();
+  });
+}
+
+const sampleBuffers = new Map();
+const sampleLoading = new Map();
+function playSample(url, volume = 0.9, maxDuration = null) {
+  if (!effectsOn) return;
+  context();
+  const cached = sampleBuffers.get(url);
+  if (cached) {
+    const src = ctx.createBufferSource();
+    src.buffer = cached;
+    const g = gainNode(volume, ctx.destination);
+    src.connect(g);
+    src.start(ctx.currentTime, 0, maxDuration ? Math.min(maxDuration, cached.duration) : cached.duration);
+    src.onended = () => g.disconnect();
+    return;
+  }
+  if (!sampleLoading.has(url)) {
+    sampleLoading.set(url, fetch(url)
+      .then((r) => r.arrayBuffer())
+      .then((buf) => context().decodeAudioData(buf))
+      .then((decoded) => { sampleBuffers.set(url, decoded); return decoded; })
+      .catch(() => null));
+  }
+  const audio = new Audio(url);
+  audio.volume = volume;
+  audio.play().catch(() => {});
+  if (maxDuration) {
+    setTimeout(() => {
+      audio.pause();
+      audio.currentTime = 0;
+    }, maxDuration * 1000);
+  }
+}
+
+/** Suara menyeduh kopi memakai moka-express-brewing. */
+export function coffeeSound() {
+  playSample('/sfx/moka-brew.mp3', 0.9);
+}
+
+/** Suara menuang air dari galon (1 detik). */
+export function waterSound() {
+  playSample('/sfx/water-pour.mp3', 0.9, 1);
+}
+
+/** Suara gelembung random pada galon air (1 detik). */
+export function gallonBubbleSound() {
+  playSample('/sfx/gallon-bubble.mp3', 0.75, 1);
+}
+
+/** Suara semprotan air freshener. */
+export function freshenerSound() {
+  playSample('/sfx/air-freshener.mp3', 0.85);
+}
+
+/** Suara seruput kopi atau air (memakai slurp.mp3). */
+export function sipSound() {
+  playSample('/sfx/slurp.mp3', 0.9);
+}
+
+/** Suara menaruh atau mengangkat piringan hitam. */
+export function vinylSound(putting) {
+  if (!effectsOn) return;
+  context();
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  osc.type = putting ? 'sine' : 'triangle';
+  osc.frequency.setValueAtTime(putting ? 190 : 250, now);
+  osc.frequency.exponentialRampToValueAtTime(putting ? 75 : 460, now + 0.14);
+  const g = gainNode(0, ctx.destination);
+  g.gain.setValueAtTime(0, now);
+  g.gain.linearRampToValueAtTime(0.65, now + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+  osc.connect(g);
+  osc.start(now);
+  osc.stop(now + 0.17);
+  osc.onended = () => g.disconnect();
+
+  if (putting) {
+    const ng = gainNode(0, ctx.destination);
+    ng.gain.setValueAtTime(0, now + 0.05);
+    ng.gain.linearRampToValueAtTime(0.42, now + 0.065);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    src.connect(filterNode('highpass', 2200, ng, 0.8));
+    src.start(now + 0.05, Math.random() * 0.5, 0.12);
+    src.onended = () => ng.disconnect();
+  }
+}
+
+/** Suara kucing "MEOW!" saat terlalu sering dielus. */
+export function hiss() {
+  if (!effectsOn) return;
+  context();
+  const now = ctx.currentTime;
+  const out = gainNode(0, ctx.destination);
+  out.gain.setValueAtTime(0, now);
+  out.gain.linearRampToValueAtTime(0.55, now + 0.06);
+  out.gain.linearRampToValueAtTime(0.48, now + 0.25);
+  out.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+
+  // Filter vokal formant: membuka ("ee-aa") lalu menutup ("oo-w")
+  const formant = filterNode('bandpass', 1100, out, 1.8);
+  formant.frequency.exponentialRampToValueAtTime(2400, now + 0.16);
+  formant.frequency.exponentialRampToValueAtTime(850, now + 0.72);
+
+  const warm = filterNode('lowpass', 2800, out, 0.7);
+  warm.frequency.exponentialRampToValueAtTime(1200, now + 0.72);
+
+  const osc = ctx.createOscillator();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(480, now);
+  osc.frequency.exponentialRampToValueAtTime(880, now + 0.15);
+  osc.frequency.exponentialRampToValueAtTime(780, now + 0.3);
+  osc.frequency.exponentialRampToValueAtTime(420, now + 0.74);
+
+  const sub = ctx.createOscillator();
+  sub.type = 'triangle';
+  sub.frequency.setValueAtTime(480, now);
+  sub.frequency.exponentialRampToValueAtTime(880, now + 0.15);
+  sub.frequency.exponentialRampToValueAtTime(780, now + 0.3);
+  sub.frequency.exponentialRampToValueAtTime(420, now + 0.74);
+
+  // Sedikit vibrato alami
+  const lfo = ctx.createOscillator();
+  lfo.frequency.value = 18;
+  const lfoGain = gainNode(14, osc.frequency);
+  lfo.connect(lfoGain);
+  lfoGain.connect(sub.frequency);
+
+  osc.connect(formant);
+  sub.connect(warm);
+  for (const node of [osc, sub, lfo]) {
+    node.start(now);
+    node.stop(now + 0.8);
+  }
+  osc.onended = () => out.disconnect();
 }
